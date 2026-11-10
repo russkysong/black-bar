@@ -5,7 +5,7 @@
     {"text": "90101 1234567", "category": "gov_id"},
     {"text": "０１０－５５５５－０１２３", "category": "phone"},
     {"text": "1976.08.08", "category": "date"},
-    {"text": "경북 포항시 북구 흥해읍 새봄로 558", "category": "address"}
+    {"text": "경북 경주시 동천동 새봄로 21", "category": "address"}
   ],
   "negatives": [
     "입사 서류",

@@ -189,7 +189,7 @@ def test_nomination_form_detects_people_org_dates_and_unlabeled_address():
         "성 명 김민준 직 위 대표\n"
         "생년월일 1976.08.08\n"
         "2026년 11월 출산 예정, 2015~2019 푸른희망센터 대표\n"
-        "(자 택)경북 포항시 북구 흥해읍 새봄로 558"
+        "(자 택)경북 경주시 동천동 새봄로 21"
     )
 
     spans = KoreanDetector().detect(text)
@@ -206,7 +206,7 @@ def test_nomination_form_detects_people_org_dates_and_unlabeled_address():
     assert "1976.08.08" in dates
     assert "2026년 11월" in dates
     assert "2015~2019" in dates
-    assert "경북 포항시 북구 흥해읍 새봄로 558" in _texts(
+    assert "경북 경주시 동천동 새봄로 21" in _texts(
         spans, Category.ADDRESS
     )
 

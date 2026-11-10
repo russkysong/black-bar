@@ -1,0 +1,31 @@
+# Codeberg/Forgejo Actions workflow. Enable Actions in repo Settings → Units.
+# Runner labels and limits: https://codeberg.org/actions/meta
+# (ubuntu-latest is not a Codeberg runner label; codeberg-small = 2 CPU / 4 GB / ~5 min).
+name: Security
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  pip-audit:
+    runs-on: codeberg-small
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pip-audit
+        run: pip install pip-audit
+
+      - name: Run pip-audit
+        # pip-audit exits non-zero on any reported vulnerability (stricter than
+        # high/critical-only; severity filtering is not in pip-audit CLI).
+        run: pip-audit --progress-spinner off .

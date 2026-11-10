@@ -1,0 +1,806 @@
+"""Layer A: deterministic regex recognizers over the canonical document string.
+
+Ported and hardened from the previous implementation's post-audit patterns
+(local/task1 src/ai_redactor/core/pdf_redaction.py), rewritten to be
+offset-based: every result indexes into the canonical text, one TextSpan per
+occurrence. Design rules carried over:
+
+- Capitalization-dependent patterns are CASE-SENSITIVE (a global IGNORECASE
+  once made "[A-Z]" match connector words).
+- No bare-number "amount" pattern; money needs a currency symbol/code or an
+  explicit money label.
+- Multi-word entity tokens may be separated by space or newline (canonical
+  line wraps) but never form feed (page breaks).
+
+Over-detection is the safe direction — review trims false positives; the
+precision floor (≥0.70) is enforced by the eval harness.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from redactor.detection import checksums
+from redactor.models import Category, Source, TextSpan
+
+# Separator between tokens of one entity: space or line wrap, never a page break.
+_WS = r"[ \t\n]"
+# Org names may wrap once ("Maritime\\nLogistics") but must not jump a blank
+# line into the next paragraph ("WARRANTIES OF THE COMPANY\\n\\nThe Company").
+_ORG_GAP = r"(?:[ \t]+|[ \t]*\n[ \t]*)"
+
+# Professional suffix kept with the person so redaction does not leave "M.D.".
+_CREDENTIAL = r"(?:M\.D\.|Ph\.D\.|Ed\.D\.|J\.D\.|Esq\.|Jr\.|Sr\.|II|III|IV)"
+
+# A capitalized personal name: first word, then up to 3 middle initials/words,
+# optionally a professional suffix ("Michael Severino, M.D.").
+_NAME = (
+    rf"[A-Z][a-z]+(?:{_WS}+(?:[A-Z]\.|[A-Z][a-z]+(?:-[A-Z][a-z]+)?)){{0,3}}"
+    rf"(?:,{_WS}*{_CREDENTIAL})?"
+)
+
+_STREET = (
+    r"Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|"
+    r"Court|Ct|Place|Pl|Terrace|Terr|Circle|Cir|Square|Sq|Parkway|Pkwy|"
+    r"Highway|Hwy|Trail|Trl|Plaza|Row|Crescent"
+)
+# After the street type: "21 Platform Way South", "100 Main Street NE".
+_DIRECTIONAL = (
+    r"Northeast|Northwest|Southeast|Southwest|"
+    r"North|South|East|West|"
+    r"NE|NW|SE|SW|N|S|E|W"
+)
+
+_ORG_SUFFIX = (
+    r"Corporation|Corp|Company|Co|LLC|L\.L\.C\.|Inc|Incorporated|"
+    r"Pte\.?[ \t\n]+Ltd|Ltd|Limited|"
+    r"LLP|LP|PLC|GmbH|S\.A\.|SA|N\.V\.|B\.V\.|N\.A\.|K\.K\.|OOO|AG|"
+    r"Partners|Group|Holdings"
+)
+
+# Suffix words too common to anchor a match alone ("Master Services") — they
+# only count with 2+ preceding capitalized tokens, and for classifying an
+# already-found party span as org rather than person.
+_ORG_WEAK_SUFFIX = r"Trust|Bank|Services|Center|Centre|Foundation|Association"
+
+# Org token: capitalized word (digits/&/'-/hyphen allowed inside) or a bare "&".
+# No "." — a trailing period ends a sentence/heading ("Engagement.", "Compensation.")
+# and would bridge the org-suffix rule across a sentence boundary into "The Company".
+# Dotted forms (L.L.C., S.A., N.V.) live in _ORG_SUFFIX, not here.
+_ORG_TOKEN = r"(?:[A-Z][A-Za-z0-9'\-]*|&)"
+
+# Address building blocks.
+_UNIT = rf"(?:Suite|Ste\.?|Apartment|Apt\.?|Unit|Floor|Fl\.?|#){_WS}?[0-9A-Za-z-]+"
+_STREET_LINE = (
+    rf"\d{{1,5}}(?:-\d{{1,5}})?(?:{_WS}+[A-Z][A-Za-z]*){{1,5}}"
+    rf"{_WS}+(?:{_STREET})\b(?:{_WS}+(?:{_DIRECTIONAL})\b)?"
+)
+_PO_BOX = rf"P\.?O\.?{_WS}*Box{_WS}+\d+"
+_CITY_TAIL = rf"(?:,{_WS}*(?:{_UNIT}|[A-Z][A-Za-z.-]*(?:{_WS}+[A-Z][A-Za-z.-]*){{0,3}}))*"
+_ZIP = rf"(?:{_WS}+\d{{5}}(?:-\d{{4}})?)?"
+_ADDRESS = rf"(?:{_UNIT},{_WS}*)?(?:{_STREET_LINE}|{_PO_BOX}){_CITY_TAIL}{_ZIP}"
+
+# Romanized Korean road addresses need a country anchor, not an English street type.
+_KR_POSTAL_SEP = r"(?:,[ \t]*(?:\r?\n[ \t]*)?|[ \t]*\r?\n[ \t]*)"
+_KR_LOCALITY = r"[A-Z][A-Za-z-]*(?:[ \t]+[A-Z][A-Za-z-]*){0,2}(?:[ \t]+\d{5})?"
+_KR_ROMANIZED_ADDRESS = (
+    rf"(?:{_ORG_TOKEN}(?:[ \t]+{_ORG_TOKEN}){{0,3}}[ \t]+(?i:Tower|Building|Bldg\.?)[ \t]*\r?\n[ \t]*)?"
+    r"\d{1,5}(?:-\d{1,5})?(?:,[ \t]*|[ \t]+)[A-Z][A-Za-z0-9-]*-(?i:daero|ro|gil)"
+    r"(?:[ \t]+\d{1,4}(?i:beon)?-gil)?"
+    rf"(?:{_KR_POSTAL_SEP}{_KR_LOCALITY}){{1,5}}{_KR_POSTAL_SEP}"
+    r"(?i:Republic[ \t]+of[ \t]+Korea|South[ \t]+Korea)(?:[ \t]+\d{5})?"
+)
+
+# Non-US addresses, anchored on the national postal-code shape (the reliable
+# end-of-address signal when there is no US street-type word or ZIP):
+# UK "Unit 7, Calder Business Park, Wakefield WF4 3FL"; DE "Hansaallee 247,
+# 40549 Duesseldorf"; JP "2-4-9 Marunouchi, Chiyoda-ku, Tokyo 100-0005";
+# RU "24 Naberezhnaya Tarasa Shevchenko, Moscow 121151".
+_UK_POSTCODE = rf"[A-Z]{{1,2}}\d[0-9A-Z]?{_WS}+\d[A-Z]{{2}}"
+_INTL_SEG = (
+    rf"(?:(?:Flat|Unit|Suite|Apt\.?|Apartment|Room){_WS}+[0-9A-Za-z-]+"
+    rf"|\d{{1,4}}(?:-\d{{1,4}})?(?:{_WS}+[A-Z][A-Za-z'-]+){{1,4}}"
+    rf"|[A-Z][A-Za-z'-]+(?:{_WS}+[A-Z][A-Za-z'-]+){{0,3}})"
+)
+
+# Identifier labels and codes. The capture includes the label — "Matter No.
+# ACM-2025-0042" is sensitive as a whole.
+_ID_LABEL = (
+    rf"(?:Matter|Case|Engagement|Lease|Account|Employee|Contract|Invoice|File|"
+    rf"Docket|Loan|Client|Purchase{_WS}Order)"
+    rf"(?:{_WS}+\(?(?:No\.?|Number|ID|Ref\.?|Reference|Series))?"
+)
+_ID_CODE = r"[A-Z0-9]+(?:-[A-Z0-9]+)+"
+
+_MONTH = (
+    r"January|February|March|April|May|June|July|August|September|October|"
+    r"November|December"
+)
+
+
+def _year_range_ok(text: str) -> bool:
+    """A year range is two calendar years. A file version such as 4893-7712 is not."""
+    years = [int(year) for year in re.findall(r"\d{4}", text)]
+    return len(years) == 2 and all(1800 <= year <= 2200 for year in years)
+
+
+def _labeled_person_ok(text: str) -> bool:
+    """A label cue must introduce a real name, not the label word itself.
+
+    "Name: Henrietta Boateng" stays. "Name:", "By:", and "Attn: Ready" do not.
+    """
+    from redactor.detection.precision import looks_distinctive
+
+    return bool(text.strip()) and looks_distinctive(text) and not _is_stopword_name(text)
+
+
+# Detection tiers (maps to engine modes in build_engine):
+#   regex          — Conservative: patterns + structure only
+#   deterministic  — Standard (default): + NER
+#   enhanced       — Deep Scan: + optional local semantic detectors
+_DETECTION_LEVELS = frozenset({"regex", "deterministic", "enhanced"})
+
+
+@dataclass(frozen=True)
+class _Rule:
+    id: str
+    pattern: re.Pattern
+    category: Category
+    group: int = 1
+    confidence: float = 0.95
+    validator: Callable[[str], bool] | None = None
+    levels: frozenset[str] = _DETECTION_LEVELS
+
+
+def _rule(
+    rule_id: str,
+    pattern: str,
+    category: Category,
+    group: int = 1,
+    flags: int = 0,
+    confidence: float = 0.95,
+    validator: Callable[[str], bool] | None = None,
+    levels: frozenset[str] | None = None,
+) -> _Rule:
+    return _Rule(
+        rule_id,
+        re.compile(pattern, flags),
+        category,
+        group,
+        confidence,
+        validator,
+        levels or _DETECTION_LEVELS,
+    )
+
+
+def iter_regex_rules() -> list[_Rule]:
+    """All registered regex rules (for ReDoS guard and rule-catalog tests)."""
+    return list(_RULES)
+
+
+_RULES: list[_Rule] = [
+    # Avoid \b: Hangul is a Unicode word char, so emails glued to particles
+    # ("user@daum.net로") would otherwise be missed. Keep "." out of the
+    # trailing class so a sentence-final period ("user@acme.example.") still
+    # matches. One newline may sit immediately before a domain dot. The
+    # trailing check is case-sensitive on purpose: detection strips a page
+    # break, so ".edu" can be glued to the next page's capital ("eduNON").
+    # "-" / "_" / "%" / "+" remain email-local continuations.
+    _rule("identifiers.email",
+          r"(?<![A-Za-z0-9._%+-])"
+          r"([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\n?"
+          r"\.(?:(?-i:[a-z]{2,24})(?!(?-i:[a-z0-9]))|(?-i:[A-Z]{2,24})(?!(?-i:[A-Z0-9]))))",
+          Category.EMAIL, flags=re.IGNORECASE),
+    _rule("identifiers.phone", r"(\+?\(?\d[\d \t\n().-]{6,}\d)", Category.PHONE,
+          validator=checksums.phone_digit_count_ok),
+    _rule("financial.usd-suffix-k", r"(\$\s?\d[\d,]*(?:\.\d+)?\s?[kKmM]\b)", Category.AMOUNT),
+    _rule("financial.usd", r"(\$\s?\d[\d,]*(?:\.\d{2})?)", Category.AMOUNT),
+    _rule("financial.currency-words", r"\b(\d[\d,]*(?:\.\d{2})?\s?(?:USD|EUR|GBP|JPY|dollars?|euros?|pounds?))\b",
+          Category.AMOUNT, flags=re.IGNORECASE),
+    _rule("financial.currency-prefix", r"((?:USD|EUR|GBP|JPY|£|€|¥)\s?\d[\d,]*(?:\.\d{2})?)", Category.AMOUNT),
+    _rule("financial.labeled-amount",
+          rf"(?i:amount|value|fee|total|salary|price|sum|cost|budget|revenue|payment|"
+          rf"compensation)[ \t]*[:\-][ \t]*(\$?\d[\d,]*(?:\.\d{{2}})?)(?![ \t]*-)", Category.AMOUNT),
+    _rule("identifiers.labeled-code", rf"\b({_ID_LABEL}{_WS}+{_ID_CODE})\b", Category.ID),
+    _rule("identifiers.bare-prefix-code", r"\b([A-Z]{2,}-\d{2,}(?:-[A-Z0-9]+)*)\b", Category.ID, confidence=0.8),
+    # Matter-identifying legal citations (a docket/case/matter number identifies
+    # the specific case or client = sensitive). Deliberately NOT reporter or
+    # statute cites ("410 U.S. 113", "17 U.S.C. § 101") — those are public law.
+    _rule("legal.docket-labeled",
+          rf"\b((?i:case|docket|matter|civil{_WS}action){_WS}*(?i:nos?\.?|numbers?|#)?"
+          rf"{_WS}*[:.#]?{_WS}*[\dA-Za-z]+(?:[-:]{_WS}?[\dA-Za-z]+){{1,5}})\b",
+          Category.ID, confidence=0.9),
+    # Bare federal docket: optional division, year, a court-type abbreviation
+    # (cv/cr/md/…), and a sequence number — the type abbreviation makes this
+    # specific enough to flag without a label.
+    _rule("legal.docket-federal",
+          r"\b((?:\d{1,2}:)?\d{2,4}-(?i:cv|cr|ca|cc|mc|md|mj|po|bk|civ|crim)-\d{2,6})\b",
+          Category.ID, confidence=0.85),
+    _rule("temporal.day-month-year", rf"\b(\d{{1,2}}{_WS}+(?:{_MONTH}){_WS}+\d{{4}})\b", Category.DATE),
+    _rule("temporal.month-day-year", rf"\b((?:{_MONTH}){_WS}+\d{{1,2}},?{_WS}+\d{{4}})\b", Category.DATE),
+    _rule("temporal.iso-date", r"\b(\d{4}-\d{2}-\d{2})\b", Category.DATE),
+    _rule("temporal.slash-date", r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b", Category.DATE),
+    _rule("temporal.dotted-date", r"\b(\d{4}\.\d{1,2}\.\d{1,2})\b", Category.DATE),
+    _rule("temporal.month-year", rf"\b((?:{_MONTH}){_WS}+\d{{4}})\b", Category.DATE),
+    _rule("temporal.year-range", r"\b(\d{4}\s*[–—-]\s*\d{4})\b", Category.DATE,
+          validator=_year_range_ok),
+    # Org tokens may include one parenthesized geo qualifier ("Copperline
+    # Holdings (Guernsey) Ltd") and the suffix may follow a comma ("Grandview
+    # Mercantile Bank, N.A.").
+    _rule("entities.org-suffix",
+          rf"\b({_ORG_TOKEN}(?:{_ORG_GAP}{_ORG_TOKEN}|{_ORG_GAP}\([A-Z][A-Za-z ]{{1,20}}\)){{0,4}}"
+          rf"(?:,{_ORG_GAP}|{_ORG_GAP})(?:{_ORG_SUFFIX})\.?)(?=\s|$|[,;:)])",
+          Category.ORG),
+    # Weak suffixes need 2+ preceding capitalized tokens so "Master Services" /
+    # a bare "The Trust" never fire; the validator kills heading/boilerplate
+    # runs ("MASTER SERVICES AGREEMENT\nThis Master Services") and code-token
+    # grabs ("Engagement ID PCR-2024-117\nAtlas Data Services") — real org
+    # names have neither stopword nor digit-bearing tokens.
+    _rule("entities.org-weak-suffix",
+          rf"\b({_ORG_TOKEN}(?:{_ORG_GAP}{_ORG_TOKEN}){{1,4}}{_ORG_GAP}(?:{_ORG_WEAK_SUFFIX}))\b",
+          Category.ORG, confidence=0.85,
+          validator=lambda t: not _is_stopword_name(" ".join(t.split()[:-1]))
+          and not any(ch.isdigit() for ch in t)),
+    _rule(
+        "entities.media-acronym",
+        r"\b([A-Z]{2,6})(?=\s+(?i:television|tv|broadcast|network|channel|every\d))",
+        Category.ORG,
+        confidence=0.85,
+    ),
+    _rule("identifiers.address", rf"\b({_ADDRESS})", Category.ADDRESS),
+    _rule("identifiers.address-kr-romanized", rf"(?<![\w-])({_KR_ROMANIZED_ADDRESS})\b", Category.ADDRESS),
+    _rule("identifiers.address-uk",
+          rf"\b({_INTL_SEG}(?:,{_WS}*{_INTL_SEG}){{0,3}},?{_WS}+{_UK_POSTCODE})\b",
+          Category.ADDRESS, confidence=0.9),
+    _rule("identifiers.address-de",
+          rf"\b([A-Z][A-Za-zäöüÄÖÜß.-]+{_WS}+\d{{1,4}}[a-z]?,{_WS}*\d{{5}}{_WS}+[A-Z][A-Za-zäöüÄÖÜß-]+)\b",
+          Category.ADDRESS, confidence=0.9),
+    _rule("identifiers.address-jp",
+          rf"\b(\d{{1,3}}(?:-\d{{1,3}}){{1,2}}(?:{_WS}+[A-Z][A-Za-z'-]+){{1,3}}"
+          rf"(?:,{_WS}*[A-Z][A-Za-z'-]+(?:{_WS}+[A-Z][A-Za-z'-]+){{0,2}}){{0,3}}"
+          rf",{_WS}*[A-Z][A-Za-z-]+{_WS}+\d{{3}}-\d{{4}})\b",
+          Category.ADDRESS, confidence=0.9),
+    _rule("identifiers.address-ru",
+          rf"\b(\d{{1,4}}(?:{_WS}+[A-Z][A-Za-z'-]+){{1,4}},{_WS}*[A-Z][A-Za-z-]+{_WS}+\d{{6}})\b",
+          Category.ADDRESS, confidence=0.9),
+    _rule("entities.honorific-name", rf"\b(?:Mr|Mrs|Ms|Dr|Prof)\.?{_WS}+({_NAME})", Category.PERSON),
+    # Labeled name: cue + separator, may wrap after the separator
+    # ("Name:\nHenrietta Boateng", "Authorized Signatory: John Smith").
+    _rule("entities.labeled-name",
+          rf"(?i:signatory|signed{_WS}by|attorney|attn|attention|contact|counsel|"
+          rf"prepared{_WS}by|authori[sz]ed{_WS}by|dear|name)"
+          rf"{_WS}*[:\-,]{_WS}*({_NAME})",
+          Category.PERSON, validator=_labeled_person_ok),
+    # Inline name: cue + same-line space, no separator ("Dear John", "Attn John Smith").
+    # A bare newline is NOT a valid cue→name gap — that let "Authorized
+    # Signatory\nPhone:" capture "Phone" as a person.
+    _rule("entities.labeled-name-inline",
+          rf"(?i:signatory|signed{_WS}by|attorney|attn|attention|contact|counsel|"
+          rf"prepared{_WS}by|authori[sz]ed{_WS}by|dear|name)[ \t]+({_NAME})",
+          Category.PERSON, validator=_labeled_person_ok),
+    _rule("entities.conformed-signature", rf"/s/{_WS}*({_NAME})", Category.PERSON),
+    _rule("identifiers.ssn-formatted", r"\b(\d{3}[- ]\d{2}[- ]\d{4})\b", Category.SSN, confidence=0.99,
+          validator=checksums.ssn_ok),
+    _rule("identifiers.ssn-labeled",
+          rf"(?i:SSN|social{_WS}security){_WS}*(?i:no\.?|number|#)?{_WS}*[:\-#]?"
+          rf"{_WS}*(\d{{3}}[- ]?\d{{2}}[- ]?\d{{4}})\b",
+          Category.SSN, confidence=0.99, validator=checksums.ssn_ok),
+    _rule("identifiers.itin", r"\b(9\d{2}[- ](?:7\d|8[0-8]|9[0-2]|9[4-9])[- ]\d{4})\b",
+          Category.SSN, confidence=0.99, validator=checksums.itin_ok),
+    _rule("identifiers.credit-card", r"\b([3-6]\d{3}(?:[- ]?\d{2,6}){2,4})\b", Category.CREDIT_CARD,
+          confidence=0.99, validator=checksums.luhn_ok),
+    _rule("identifiers.iban",
+          rf"\b([A-Z]{{2}}\d{{2}}(?:{_WS}?[A-Z0-9]{{4}}){{2,7}}(?:{_WS}?[A-Z0-9]{{1,3}})?)\b",
+          Category.BANK, confidence=0.99, validator=checksums.iban_ok),
+    _rule("identifiers.aba-routing",
+          rf"(?i:ABA|routing){_WS}*(?i:no\.?|number|#)?{_WS}*[:\-#]?{_WS}*(\d{{9}})\b",
+          Category.BANK, confidence=0.99, validator=checksums.aba_ok),
+    # Unlabeled-shape identifiers that only a nearby cue word disambiguates
+    # from ordinary digit runs: bank account numbers, UK sort codes,
+    # company/registration numbers, and BIC/SWIFT codes.
+    _rule("identifiers.account-number",
+          rf"(?i:account){_WS}*(?i:no\.?|number|#)?{_WS}*[:\-#]?{_WS}*(\d{{6,12}})\b",
+          Category.ID, confidence=0.9),
+    _rule("identifiers.sort-code",
+          rf"(?i:sort{_WS}+code){_WS}*[:\-]?{_WS}*(\d{{2}}-\d{{2}}-\d{{2}})\b",
+          Category.ID, confidence=0.95),
+    _rule("identifiers.company-number",
+          rf"(?i:company|registration|registered)(?:{_WS}+(?i:registered|under|registration)){{0,2}}"
+          rf"{_WS}+(?i:no\.?|number){_WS}*[:\-#]?{_WS}*(\d{{6,10}})\b",
+          Category.ID, confidence=0.9),
+    _rule("identifiers.bic",
+          rf"\b(?i:BIC|SWIFT)(?:{_WS}+(?i:code))?{_WS}*[:\-]?{_WS}*"
+          rf"([A-Z]{{6}}[A-Z0-9]{{2}}(?:[A-Z0-9]{{3}})?)\b",
+          Category.ID, confidence=0.95),
+    # Avoid \b: Hangul is a Unicode word char, so "192.168.1.1에서" has no
+    # trailing boundary and would miss private IPs glued to particles.
+    _rule("identifiers.ipv4",
+          r"(?<![0-9A-Za-z])((?:\d{1,3}\.){3}\d{1,3})(?![0-9A-Za-z])",
+          Category.IP, confidence=0.99, validator=checksums.ipv4_ok),
+    _rule("identifiers.ipv6",
+          r"(?<![0-9A-Fa-f:])([0-9A-Fa-f:]{2,4}(?::[0-9A-Fa-f]{0,4}){2,7})"
+          r"(?![0-9A-Fa-f:])",
+          Category.IP, confidence=0.9, validator=checksums.ipv6_plausible),
+    _rule("identifiers.url", r"\b((?:https?://|www\.)[^\s<>\"')\]]+)", Category.URL,
+          flags=re.IGNORECASE, confidence=0.9),
+    _rule("identifiers.passport",
+          rf"\b((?i:passport){_WS}*(?i:no\.?|number|#)?{_WS}*[:\-#]?{_WS}*"
+          rf"[A-Z0-9]{{6,9}})\b", Category.GOV_ID, confidence=0.85),
+    _rule("identifiers.drivers-license",
+          rf"\b((?i:driver'?s?{_WS}licen[sc]e|DL){_WS}*(?i:no\.?|number|#)?"
+          rf"{_WS}*[:\-#]?{_WS}*[A-Z0-9-]{{4,13}})\b", Category.GOV_ID, confidence=0.85),
+    _rule("identifiers.crypto-btc", r"\b([13][a-km-zA-HJ-NP-Z1-9]{25,34})\b", Category.CRYPTO,
+          confidence=0.99, validator=checksums.btc_ok),
+    _rule("identifiers.crypto-bech32", r"\b(bc1[ac-hj-np-z02-9]{11,87})\b", Category.CRYPTO, confidence=0.9),
+    _rule("identifiers.crypto-eth", r"\b(0x[a-fA-F0-9]{40})\b", Category.CRYPTO, confidence=0.95),
+    _rule("identifiers.phone-intl", r"(\+\d{1,3}[\d \t\n().-]{6,16}\d)", Category.PHONE, confidence=0.95,
+          validator=checksums.intl_phone_ok),
+    # A parenthesized CJK/Hangul name pair next to its romanization
+    # ("Tanaka Hiroko (田中 寛子)", "John Smith (존 스미스)"). The Latin
+    # name is required: a clause title ("제11조 (수익증권의 양도)") has the
+    # same two-token shape and is not a person. Hangul (가-힣) must be
+    # included; CJK Unified Ideographs alone miss Korean.
+    _rule("entities.cjk-name",
+          r"\(([가-힣぀-ヿ㐀-䶿一-鿿]{1,6}[ 　]"
+          r"[가-힣぀-ヿ㐀-䶿一-鿿]{1,6})\)",
+          Category.PERSON, confidence=0.85),
+]
+
+
+# Common given names (curated, lowercase). A hit on the first token of a
+# name-shaped candidate is a strong person signal.
+_GIVEN_NAMES = frozenset("""
+james john robert michael william david richard joseph thomas charles christopher
+daniel matthew anthony mark donald steven paul andrew joshua kenneth kevin brian
+george timothy ronald edward jason jeffrey ryan jacob gary nicholas eric jonathan
+stephen larry justin scott brandon benjamin samuel gregory alexander patrick frank
+raymond jack tom dennis jerry tyler aaron jose adam henry nathan douglas peter zachary
+kyle walter ethan jeremy harold carl keith roger gerald arthur lawrence sean
+theodore marcus felix oliver hugo leon oscar simon victor magnus soren lars erik
+anders bjorn sven javier rafael diego mateo santiago andres emilio marco enzo
+mary patricia jennifer linda elizabeth barbara susan jessica sarah karen nancy lisa
+margaret betty sandra ashley dorothy kimberly emily donna michelle carol amanda
+melissa deborah stephanie rebecca laura helen sharon cynthia kathleen amy angela
+shirley anna brenda pamela nicole ruth katherine virginia catherine christine
+samantha debra janet carolyn rachel heather maria diane priya helena carla
+julia joyce victoria kelly christina joan evelyn olivia judith megan andrea
+hannah maureen jacqueline grace sophia natalie alexandra rosalind henrietta
+genevieve carlotta astrid freya ingrid greta heidi sofia camila valentina isabella
+mohammed ahmed ali omar hassan ibrahim fatima aisha zainab khalid yusuf
+wei li chen jing ming hui yan feng lei na xin
+hiroshi yuki kenji akira sakura haruto
+juan carlos luis miguel jorge pedro alejandro
+hans klaus stefan jurgen dieter
+pierre jacques henri claude michel sophie camille amelie
+raj amit anil sunil vijay arjun ananya divya kavya rohan aditya
+beatrice cecilia eleanor vivian harriet rosalind adelaide beatrix cordelia
+edith florence francesca georgia gloria gwendolyn josephine lucia mabel mathilda
+miriam constance penelope phoebe rosamund tabitha winifred bridget colette
+delphine eloise estelle fiona giselle imogen iris lorraine marguerite nadia
+nora odette regina sylvia thea ursula yvonne agnes alma bernadette clementine
+augustin barnaby cornelius cyrus desmond ezra fitzgerald gideon horace ignatius
+isidore jasper leopold lionel mortimer percival quentin reginald rufus thaddeus
+ulysses wallace winston alistair bartholomew cuthbert humphrey montgomery
+priyanka deepika lakshmi meera pooja sneha nisha kavita shreya
+kwabena kwame kofi kojo yaw ama abena esi akosua chioma ngozi emeka oluwaseun
+""".split())
+
+# Words that look like names but aren't — legal/doc/calendar/role terms.
+_NAME_STOPWORDS = frozenset("""
+january february march april may june july august september october november
+december monday tuesday wednesday thursday friday saturday sunday
+agreement section article exhibit schedule annex appendix amendment recitals
+party parties client provider company corporation master services service
+confidential effective date dated term termination warranty liability indemnity
+governing law whereas hereby herein thereof general counsel limited mutual non
+disclosure offer employment senior the this dear sincerely regards attn page
+table figure authorized signatory officer director president manager managing
+member title witness whereof landlord tenant lender borrower buyer seller
+claimant respondent consultant employee purchase order original time loan
+lease independent contractor information settlement fob premises notices product business
+guarantor supplier purchaser vendor customer licensee licensor
+executive board directors ceo cfo coo
+mr mrs ms miss dr prof
+""".split())
+
+_ORG_SUFFIX_WORDS = frozenset(
+    s.lower().replace("\\", "").replace(".", "")
+    for s in _ORG_SUFFIX.split("|")
+)
+
+# A bare "determiner + org-suffix" ("The Company", "The Partners", "The Group")
+# is a defined-term alias, not an org name — redacting it would black-box the
+# boilerplate reference throughout the document. A real org has a distinctive
+# token between the determiner and the suffix ("The Boeing Company").
+_ORG_DET_ALIAS = frozenset("the this a an said such".split())
+_ORG_WEAK_SUFFIX_WORDS = frozenset(
+    s.lower().replace(".", "") for s in _ORG_WEAK_SUFFIX.split("|")
+)
+# Class adjectives that make "X Company" / "X Bank, N.A." a defined role, not a name.
+_ORG_CLASS_STEMS = frozenset(
+    "acquired surviving indemnified specified related leased owned assigned "
+    "required issuing defaulting swingline revolving each no such said "
+    "investment professional public private general holding"
+    .split()
+)
+_INSTITUTION_STEM_TAILS = frozenset({"bank", "trust"})
+# "a Wyoming corporation" is the form of organization, not the party. A state
+# name is absent from the English word list, so the distinctive-stem check
+# would otherwise keep it.
+_US_STATE_NAMES = frozenset(
+    {
+        "alabama", "alaska", "arizona", "arkansas", "california", "colorado",
+        "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho",
+        "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana",
+        "maine", "maryland", "massachusetts", "michigan", "minnesota",
+        "mississippi", "missouri", "montana", "nebraska", "nevada",
+        "new hampshire", "new jersey", "new mexico", "new york",
+        "north carolina", "north dakota", "ohio", "oklahoma", "oregon",
+        "pennsylvania", "rhode island", "south carolina", "south dakota",
+        "tennessee", "texas", "utah", "vermont", "virginia", "washington",
+        "west virginia", "wisconsin", "wyoming",
+    }
+)
+
+# Cue words that, immediately before a candidate, signal a person name.
+_NAME_CUES = (
+    "mr", "mrs", "ms", "dr", "prof", "attn", "attention", "attorney", "dear",
+    "signed", "signatory", "contact", "representative", "counsel", "between",
+    "name", "/s/",
+)
+
+_NAME_CANDIDATE_RE = re.compile(
+    rf"\b[A-Z][a-z]+(?:-[A-Z][a-z]+)?(?:{_WS}(?:[A-Z]\.|[A-Z][a-z]+(?:-[A-Z][a-z]+)?)){{1,3}}"
+    rf"(?:,{_WS}*{_CREDENTIAL})?\b"
+)
+
+
+# Form labels that follow a name on the next line; never part of the name.
+# "principal" is a signature-block role title ("Name / Beatrice Mwangi /
+# Principal") that NER swallows across a newline — it is not a name token.
+_TRAILING_LABELS = frozenset(
+    "by name title dear attn phone email fax date signed its and or of principal".split()
+)
+
+_NEXT_FIELD_RE = re.compile(
+    r"(?:^|\n|\t)[ \t]*(?:contact|reviewer|name|title|counsel|signatory|organisation|organization|company|origin|destination|phone|telephone|fax|facsimile|e-?mail|account[ \t]+number|담당자|성명|서명|주소|법인|소속|"
+    r"(?:(?:notice|delivery|records|mailing|registered|billing|shipping)[ \t]+)?address)[ \t]*(?::|\|)", re.IGNORECASE,
+)
+
+
+def _shrink_person(text: str, start: int, end: int) -> tuple[int, int]:
+    """Drop trailing label tokens that a line-wrapping name match swallowed
+    ("Margaret Ellison\\nBy" -> "Margaret Ellison")."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    while end - start > 2 and text[start] in pairs and text[end - 1] == pairs[text[start]]:
+        piece = text[start:end]
+        if piece.count(text[start]) != 1 or piece.count(text[end - 1]) != 1:
+            break
+        start, end = _trim(text, start + 1, end - 1)
+    field = _NEXT_FIELD_RE.search(text, max(0, start - 1), min(len(text), end + 40))
+    if field and field.start() < end:
+        end = start + len(text[start:field.start()].rstrip())
+    title = re.match(r"(?:Mr|Mrs|Ms|Dr|Prof)\.[ \t]+", text[start:end], re.IGNORECASE)
+    if title:
+        tokens = text[start + title.end():end].split()
+        if len(tokens) >= 2 and not _token_is_org_suffix(tokens[-1]):
+            start += title.end()
+    while True:
+        span = text[start:end]
+        tokens = span.split()
+        if len(tokens) <= 1 or tokens[-1].lower().strip(".:,") not in _TRAILING_LABELS:
+            break
+        end = start + len(span[: span.rfind(tokens[-1])].rstrip())
+    # Signature blocks repeat the leading name after the surname.
+    span = text[start:end]
+    tokens = span.split()
+    if len(tokens) >= 3:
+        last = tokens[-1].lower().strip(".,")
+        first = tokens[0].lower().strip(".,")
+        prev_is_initial = bool(re.fullmatch(r"[A-Z]\.?", tokens[-2]))
+        # Repeated given name after the surname ("Naji N. Khoury ... Naji"),
+        # including names not in the given-name gazetteer.
+        if not prev_is_initial and last == first:
+            end = start + len(span[: span.rfind(tokens[-1])].rstrip())
+    return start, end
+
+
+# Signature-block role lines that NER/regex sometimes glue onto the next org
+# ("General Counsel\\nNimbus Ventures LP" -> keep only the org).
+_ORG_ROLE_LINE_RE = re.compile(
+    r"^(?:"
+    r"general\s+counsel|counsel|attorney|partner|director|president|"
+    r"chief\s+(?:executive|financial|operating|legal)\s+officer|"
+    r"ceo|cfo|coo|clo|managing\s+director|authorized\s+signatory|"
+    r"signatory|secretary|treasurer|manager|member"
+    r")\s*[\n,;]+\s*",
+    re.IGNORECASE,
+)
+_ORG_BLANK_LINE_RE = re.compile(r"\n[ \t\xa0]*\n+")
+
+
+_KO_CORPORATE_FORMS = frozenset({"주식회사", "유한회사", "유한책임회사", "합명회사", "합자회사"})
+
+
+def _token_is_org_suffix(token: str) -> bool:
+    key = token.rstrip(".,").lower().replace(".", "")
+    return key in _ORG_SUFFIX_WORDS or key in _ORG_WEAK_SUFFIX_WORDS or key in _KO_CORPORATE_FORMS
+
+
+def _trailing_org_name(value: str) -> bool:
+    """True only when the last line is itself an org-shaped name.
+
+    A heading blob plus the next sentence ("…THE COMPANY\\n\\nThe Company
+    shall file.") must not count: that would manufacture a seed. A real
+    org on the last line ("ManpowerGroup Inc.") still counts.
+    """
+    last = value.split("\n")[-1].strip().rstrip(",")
+    if not last or _is_det_alias(last, 0, len(last)):
+        return False
+    tokens = [t for t in last.replace(",", " ").split() if t]
+    if not tokens or not _token_is_org_suffix(tokens[-1]):
+        return False
+    return _org_stem_is_distinctive(last)
+
+
+def _strip_trailing_det_alias(text: str, start: int, end: int) -> tuple[int, int]:
+    """Drop a glued determiner+suffix tail ("…THE COMPANY The Company").
+
+    The two-token alias itself is left intact so the caller can reject it;
+    longer grabs must not keep that tail as part of a heading or prior name.
+    """
+    span = text[start:end]
+    tokens = span.split()
+    if len(tokens) <= 2:
+        return start, end
+    last2_start = span.rfind(tokens[-2])
+    last2 = span[last2_start:]
+    if _is_det_alias(last2, 0, len(last2.strip())):
+        return start, start + len(span[:last2_start].rstrip())
+    return start, end
+
+
+def _shrink_org(text: str, start: int, end: int, *, trim_template_cell: bool = True) -> tuple[int, int]:
+    """Drop leading role-title lines glued onto an organization name.
+
+    Also drop a heading separated by a blank line from a trailing org
+    ("Credit Agreement\\n\\nManpowerGroup Inc." -> keep the company).
+    A single wrapped line ("Maritime\\nLogistics Corporation") stays intact.
+    """
+    span = text[start:end]
+    salute = re.search(r"\n[ \t]*Ladies and Gentlemen\b", span, re.IGNORECASE)
+    if salute:
+        end = start + salute.start()
+        span = text[start:end]
+        if not span.strip():
+            return start, start
+    m = _ORG_ROLE_LINE_RE.match(span)
+    if m:
+        start = start + m.end()
+        span = text[start:end]
+    # NER may stop mid-label; inspect the source beyond its proposed endpoint.
+    field = _NEXT_FIELD_RE.search(text, start, min(len(text), end + 40))
+    if field and field.start() < end:
+        before = text[start:field.start()].rstrip()
+        if before and _token_is_org_suffix(before.split()[-1]):
+            end = start + len(before)
+            span = text[start:end]
+    if trim_template_cell:
+        cell = re.search(r"\t[ \t]*\[[ \t]*[*X]*[ \t]*\]", span)
+        # A wrapped substantive qualifier must not look like an unclosed empty cell.
+        if cell is None and "]" not in span:
+            cell = re.search(r"\t[ \t]*\[[ \t]*[*X]+[ \t]*(?=\r?\n|$)", span)
+        if cell:
+            before = span[:cell.start()].rstrip()
+            if _trailing_org_name(before):
+                end = start + len(before)
+                span = text[start:end]
+    parts = _ORG_BLANK_LINE_RE.split(span)
+    if len(parts) >= 2:
+        last = parts[-1].strip()
+        if _trailing_org_name(last):
+            idx = span.rfind(last)
+            if idx >= 0:
+                start, end = start + idx, start + idx + len(last)
+    if re.search(r"\b(?:LLC|LLP|LLLP|PLLC|PLC|LP)\.$", text[start:end], re.IGNORECASE):
+        end -= 1
+    return _strip_trailing_det_alias(text, start, end)
+
+
+def _is_stopword_name(candidate: str) -> bool:
+    """True when any token (or hyphen-half) of a person candidate is a known
+    non-name word — kills "Authorized Signatory", "General Counsel" etc."""
+    for token in candidate.split():
+        for half in token.split("-"):
+            if half.lower().strip(".,'") in _NAME_STOPWORDS:
+                return True
+    return False
+
+
+def _is_det_alias(text: str, start: int, end: int) -> bool:
+    """True for a bare "determiner + org-suffix" span ("The Company") — a
+    defined-term alias, not an org. Only the 2-token shape is dropped; a real
+    org with a distinctive middle token ("The Boeing Company") is kept."""
+    tokens = text[start:end].split()
+    return len(tokens) == 2 and tokens[0].lower().strip(".,'") in _ORG_DET_ALIAS
+
+
+def _stem_is_us_state(tokens: list[str]) -> bool:
+    stem = " ".join(token.lower().strip(".,") for token in tokens)
+    return stem in _US_STATE_NAMES
+
+
+def _org_stem_is_distinctive(text: str) -> bool:
+    """Heuristic: keep suffix-shaped spans that look like firm names.
+
+    This is not a definition of company names. It is the filter that dropped
+    ``Nimbus Ventures LP`` (two dictionary stem tokens + LP) while still
+    rejecting class-role defined terms. Counterexamples are regression tests,
+    not an exhaustive catalog: ``Acquired Company``, ``Issuing Bank, N.A.``.
+    """
+    from redactor.detection.precision import looks_distinctive
+
+    tokens = [t for t in text.replace(",", " ").split() if t]
+    had_suffix = False
+    if tokens and tokens[-1].rstrip(".").lower().replace(".", "") in _ORG_SUFFIX_WORDS | _KO_CORPORATE_FORMS:
+        tokens.pop()
+        had_suffix = True
+    if not tokens:
+        return False
+    if _stem_is_us_state(tokens):
+        return False
+    stem = " ".join(tokens)
+    if looks_distinctive(stem):
+        return True
+    # Hyphenated brands ("Coca-Cola") split on '-' in the wordlist tokenizer.
+    if any("-" in t and len(t) > 3 for t in tokens):
+        return True
+    connectors = _ORG_DET_ALIAS | {"of", "and", "&"}
+    content = [t for t in tokens if t.lower().strip(".,") not in connectors]
+    # Three+ stem tokens is a proper name even when every word is dictionary
+    # English ("Transcontinental Maritime Logistics Corporation"). Bare
+    # connectors ("of", "the") do not count, so "WARRANTIES OF THE COMPANY"
+    # is still a heading.
+    if len(content) >= 3:
+        return True
+    # Tested heuristic, not a company-name definition: two non-class stem
+    # tokens plus a legal form ("Nimbus Ventures LP") stay even when both
+    # words are dictionary English. Class-role counterexamples remain in
+    # test_org_suffix_drops_common_word_defined_company and
+    # test_org_suffix_keeps_named_institutions_drops_class_roles.
+    if (
+        had_suffix
+        and len(content) >= 2
+        and all(t.lower().strip(".,") not in _ORG_CLASS_STEMS for t in content)
+    ):
+        return True
+    # "ING BANK N.V." / "Depository Trust Company": after popping the legal
+    # form, a Bank/Trust tail with a non-class left token is an institution
+    # name. "Issuing Bank, N.A." / "Acquired Company" stay out.
+    if len(tokens) >= 2:
+        tail = tokens[-1].lower().strip(".,")
+        heads = [t for t in tokens[:-1] if t.lower().strip(".,") not in connectors]
+        if tail in _INSTITUTION_STEM_TAILS and heads:
+            if any(t.lower().strip(".,") not in _ORG_CLASS_STEMS for t in heads):
+                return True
+    return False
+
+
+def _heuristic_person_names(text: str) -> list[TextSpan]:
+    """Free-text person names: name-shaped + (gazetteer hit or context cue)."""
+    out: list[TextSpan] = []
+    for m in _NAME_CANDIDATE_RE.finditer(text):
+        c_start, c_end = _shrink_person(text, m.start(), m.end())
+        cand = text[c_start:c_end]
+        tokens = cand.split()
+        if len(tokens) < 2:
+            continue
+        low = [t.lower().strip(".").replace("-", "") for t in tokens]
+        low_parts = [p for t in low for p in [t] if p]
+        if any(t in _ORG_SUFFIX_WORDS for t in low_parts):
+            continue
+        if any(t in _NAME_STOPWORDS for t in low_parts):
+            continue
+        # Hyphenated double surnames: check each half against stopwords too.
+        if any(h.lower() in _NAME_STOPWORDS for t in tokens for h in t.split("-")):
+            continue
+        strong = low[0] in _GIVEN_NAMES
+        prefix = text[max(0, m.start() - 16) : m.start()].lower()
+        cue = any(
+            re.search(r"(?:^|[^a-z])" + re.escape(c) + r"[^a-z]*$", prefix)
+            for c in _NAME_CUES
+        )
+        if not (strong or cue):
+            continue
+        out.append(
+            TextSpan(
+                start=c_start,
+                end=c_end,
+                text=cand,
+                category=Category.PERSON,
+                confidence=0.8 if strong else 0.6,
+                sources=[Source.REGEX],
+            )
+        )
+    return out
+
+
+def _cjk_paren_beside_latin(text: str, start: int, end: int) -> bool:
+    """True when a parenthesized CJK name sits next to its romanization."""
+    latin = r"[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,3}"
+    before = text[max(0, start - 48) : start]
+    after = text[end : end + 48]
+    return bool(
+        re.search(latin + r"[ \t]*\($", before)
+        or re.match(r"\)[ \t]*" + latin, after)
+    )
+
+
+def _trim(text: str, start: int, end: int) -> tuple[int, int]:
+    """Shave whitespace and obvious punctuation off span edges (offsets stay
+    inside the original match, so coverage can only shrink — never grow).
+    Parentheses are only shaved when unbalanced — "(503) 555-0147" keeps its
+    leading paren, a stray wrapper "(note)" loses both."""
+    edge = " \t\n\f\"',;:"
+    while start < end and text[start] in edge:
+        start += 1
+    while end > start and text[end - 1] in edge:
+        end -= 1
+    while start < end and text[start] == "(" and ")" not in text[start:end]:
+        start += 1
+    while end > start and text[end - 1] == ")" and "(" not in text[start:end]:
+        end -= 1
+    return start, end
+
+
+class PatternDetector:
+    name = "regex"
+
+    def detect(self, text: str) -> list[TextSpan]:
+        out: list[TextSpan] = []
+        for rule in _RULES:
+            for m in rule.pattern.finditer(text):
+                start, end = m.span(rule.group)
+                start, end = _trim(text, start, end)
+                if rule.category is Category.PERSON:
+                    start, end = _shrink_person(text, start, end)
+                elif rule.category is Category.ORG:
+                    start, end = _shrink_org(text, start, end)
+                if start >= end or "\f" in text[start:end]:
+                    continue
+                if rule.id == "entities.cjk-name" and not _cjk_paren_beside_latin(
+                    text, start, end
+                ):
+                    continue
+                if rule.category is Category.PERSON and _is_stopword_name(text[start:end]):
+                    continue
+                if rule.category is Category.ORG and _is_det_alias(text, start, end):
+                    continue
+                if (
+                    rule.id == "entities.org-suffix"
+                    and not _org_stem_is_distinctive(text[start:end])
+                ):
+                    continue
+                if rule.validator is not None and not rule.validator(text[start:end]):
+                    continue
+                category = rule.category
+                if category is Category.DATE:
+                    from redactor.detection.dates import classify_date
+
+                    category = classify_date(text, start, end)
+                out.append(
+                    TextSpan(
+                        start=start,
+                        end=end,
+                        text=text[start:end],
+                        category=category,
+                        confidence=rule.confidence,
+                        sources=[Source.REGEX],
+                    )
+                )
+        out.extend(_heuristic_person_names(text))
+        return [span for span in out if span.category is not Category.PERSON
+                or not re.fullmatch(r"(?:legal|finance|human\s+resources)\s+department",
+                                    span.text, re.IGNORECASE)]

@@ -1,0 +1,1239 @@
+"""Conservative deterministic detectors for Korean legal documents."""
+
+from __future__ import annotations
+
+import re
+
+from redactor.models import Category, Source, TextSpan
+from redactor.detection import checksums
+from redactor.detection.korean_names import _COMPOUND_SURNAMES
+
+
+_HANGUL_RE = re.compile(r"[가-힣]")
+_ATTACHED_PARTICLES = (
+    "에게서", "으로", "에게", "에서", "은", "는", "이", "가", "을", "를", "의", "과", "와", "로", "에",
+)
+_VERB_OR_PROSE_RE = re.compile(
+    r"(?:수행(?:했|한다|하는)|종료(?:된|된다)|근무한다|"
+    r"했(?:다|으며)|한다|된다|있다|없다|이었다|였다|졸업생|전직)"
+)
+_KOREAN_SURNAMES = frozenset(
+    "김이박최정강조윤장임한오서신권황안송전홍유고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용"
+)
+_KOREAN_ORG_PREFIXES = (
+    "주식회사", "유한회사", "합자회사", "합명회사", "법무법인", "법률사무소",
+    "사단법인", "재단법인",
+)
+_KOREAN_ORG_SUFFIXES = (
+    "대법원", "법원", "법무부", "정부", "부", "청", "원", "연구원", "센터",
+    "대학교", "대학원", "대학", "학교", "협회", "재단", "법인", "회사", "은행", "병원", "당",
+)
+_KOREAN_GENERIC_ORGS = frozenset(
+    {
+        "정부", "법원", "법무부", "대학교", "대학", "학교", "센터", "회사", "은행", "병원",
+        "판매회사", "일반사무관리회사", "제조사", "발주사", "고객사", "수급사",
+    }
+)
+_KOREAN_PERSON_COMMON_WORDS = frozenset(
+    {
+        "임산부", "문화적", "임신", "성장하여", "이력서", "성별", "이민", "임심중", "강의",
+        "정부", "가족", "부부", "자녀", "아내", "남편", "아들", "딸", "현재", "후보자",
+        "수상후보자", "추천서", "공적조서", "서식", "서류", "성명", "생년월일", "직위", "소속",
+        "주소", "전화번호", "교수", "교수님", "여사", "사모님", "대표", "이사장", "센터",
+        "이후", "또한", "학생", "학생들", "많은", "청년", "청년들", "년간", "감당한", "특히",
+        "미국", "한국", "동반", "자연분만", "양육", "대한", "가정", "홈스쿨링", "국제법률대학원",
+        "에게", "에게서", "입니다", "합의", "계획서", "다중", "보안", "반납자", "진료", "정보",
+        "여권번호", "운전면허", "금액", "신탁금", "신탁업자", "금전",
+        "사이", "간의", "의무",
+    }
+)
+_KOREAN_NAME_TOKEN = r"[가-힣]{2,6}"
+_KOREAN_NAME = rf"{_KOREAN_NAME_TOKEN}(?:[ \t]+{_KOREAN_NAME_TOKEN}){{0,2}}"
+
+# Generic references need actual naming evidence, not just a preceding role cue.
+_KOREAN_PERSON_REFERENCES = frozenset({
+    "또는", "기타", "모두", "자체", "주체", "조력자", "조항", "한글본", "영문본",
+    "임원", "종업원", "고객", "프로필", "개요", "명단", "관련된", "으로부터",
+    "인사청문회", "인사청문", "특별위원회",
+})
+
+
+def is_generic_korean_person_reference(text: str, start: int, end: int) -> bool:
+    # Join the split hearing noun only with its following prose grammar.
+    surface = re.sub(r"인사청[ \t]+문(?=과[ \t]+관련된(?:[ \t]|$))", "인사청문", text[start:end])
+    words = surface.split()
+    if not words or not all(_trim_trailing_particles(word).removesuffix("들") in _KOREAN_PERSON_REFERENCES
+                            for word in words):
+        return False
+    before = text[max(0, start - 40):start].rsplit("\f", 1)[-1]
+    after = text[end:end + 80].split("\f", 1)[0]
+    if re.search(r"(?<![가-힣])(?:성\s*명|이\s*름|성함)[ \t\r\n]*[:：]?[ \t\r\n]*$", before):
+        return False
+    from redactor.detection.patterns import _NAME_CUES
+
+    if re.search(r"(?<![A-Za-z])(?:" + '|'.join(re.escape(cue) for cue in _NAME_CUES)
+                 + r")[ \t\r\n]*[:：.]?[ \t\r\n]*$", before, re.IGNORECASE):
+        return False
+    if (re.search(r"(?:^|\n)[ \t]*\d{1,3}[ \t]*\r?\n[ \t]*$", before)
+            and has_korean_person_context(text, start, end)):
+        return False
+    if re.match(r"[ \t\r\n]*(?:교수님|교수|여사|사모님|변호사|판사|목사|박사|씨|회장|이사장|대표이사|대표|이사)\b", after):
+        return False
+    if re.match(r"[ \t\r\n]*[（(][ \t\r\n]*[㐀-䶿一-鿿]{2,4}[ \t\r\n]*[）)]", after):
+        return False
+    latin = r"[A-Za-z][A-Za-z'’.\- \t\r\n]{0,80}?"
+    romanization = (re.match(rf"[ \t\r\n]*[（(][ \t\r\n]*({latin})[ \t\r\n]*[）)]", after)
+                    or re.search(rf"({latin})[ \t\r\n]*[（(][ \t\r\n]*$", before))
+    if romanization:
+        pair = (''.join(words), ''.join(romanization.group(1).split()).casefold().replace('’', "'"))
+        if pair not in _BILINGUAL_LEGAL_PAIRS:
+            return False
+    return True
+
+
+def _is_plausible_korean_person_surface(surface: str) -> bool:
+    value = " ".join(surface.split())
+    tokens = value.split()
+    return bool(
+        1 <= len(tokens) <= 3
+        and re.fullmatch(_KOREAN_NAME, value)
+        and not any(token in _KOREAN_PERSON_COMMON_WORDS for token in tokens)
+        and not value.endswith(_KOREAN_ORG_SUFFIXES)
+        and not _VERB_OR_PROSE_RE.search(value)
+    )
+
+
+def _person_noise_token(token: str) -> bool:
+    value = token.strip()
+    root = value
+    for particle in (*_ATTACHED_PARTICLES, "인"):
+        if root.endswith(particle) and len(root) - len(particle) >= 2:
+            root = root[: -len(particle)]
+            break
+    return bool(
+        value in _KOREAN_PERSON_COMMON_WORDS
+        or root in _KOREAN_PERSON_COMMON_WORDS
+        or value.endswith(("들이", "까지", "에서", "으로", "에게", "하여", "하고", "하며", "했던", "하는"))
+        or (value.endswith("한") and len(value) >= 3)
+    )
+
+
+def _trim_titled_person_candidate(
+    text: str, start: int, end: int
+) -> tuple[int, int] | None:
+    tokens = list(re.finditer(_KOREAN_NAME_TOKEN, text[start:end]))
+    while tokens and _person_noise_token(tokens[-1].group(0)):
+        tokens.pop()
+    if not tokens:
+        return None
+    chosen = tokens[-2:]
+    if len(chosen) == 2 and _person_noise_token(chosen[0].group(0)):
+        chosen = chosen[-1:]
+    new_start = start + chosen[0].start()
+    new_end = start + chosen[-1].end()
+    # A legal entity's representative is not a person named by its possessive noun.
+    if (text[new_start:new_end].endswith('의')
+            and ''.join(text[new_start:new_end - 1].split())
+            in {hangul for hangul, _ in _BILINGUAL_LEGAL_PAIRS}):
+        return None
+    if not _is_plausible_korean_person_surface(text[new_start:new_end]):
+        return None
+    return new_start, new_end
+
+
+def has_korean_person_context(text: str, start: int, end: int) -> bool:
+    """Return whether nearby Korean syntax identifies a span as a person."""
+    before = text[max(0, start - 24) : start].rsplit("\f", 1)[-1]
+    after = text[end : min(len(text), end + 16)].split("\f", 1)[0]
+    if (re.search(r"(?:^|\n)[ \t]*\d{1,3}[ \t]*\r?\n[ \t]*$", before)
+            and re.match(r"[ \t]*(?:\r?\n|$)", after)
+            and not any(ch in text[start:end] for ch in "\r\n\f")):
+        table = re.split(r"\r?\n[ \t]*\r?\n", text[max(text.rfind("\f", 0, start) + 1, start - 4000):start])[-1]
+        if re.search(r"(?:^|\n)[ \t]*(?:성\s*명|의원명|위원명)[ \t]*(?:\r?\n|$)", table):
+            return True
+    return bool(
+        re.search(
+            r"(?:수상후보자|후보자|성\s*명|이\s*름|성함|신청인|신청자|민원인|청구인|"
+            r"기안자|결재자|검토자|보고자|보호자|대리인|참석자|"
+            r"당사자|원고|피고|고소인|수신자|발신자|수신인|"
+            r"피의자|피해자|용의자|참고인|증인|"
+            r"신고자|신고인|추천인|환자|"
+            r"대표자|담당자|작성자|"
+            r"계약자|임차인|임대인|보증인|피보험자|가입자|근로자|사원|"
+            r"예금주|수령인|수취인|입금자|송금인|"
+            r"아내|남편|딸|아들|배우자|부친|모친|자녀)\s*[:：]?\s*$",
+            before,
+        )
+        or re.match(
+            r"\s*(?:교수님|교수|여사|사모님|변호사|회장|대표|이사장|판사|목사|박사|씨)\b",
+            after,
+        )
+    )
+
+
+def trim_korean_entity(
+    text: str,
+    start: int,
+    end: int,
+    category: Category | None = None,
+) -> tuple[int, int]:
+    """Remove Korean grammar/prose attached to a PERSON/ORG candidate.
+
+    English NER tokenizers commonly absorb a no-space postposition
+    (``Helen Carter는``) or an entire Korean continuation.  Korean NER can also
+    include the particle on a Hangul name.  Return source-exact boundaries.
+
+    Mixed-script Korean organizations (``LG전자``, ``SK하이닉스``) must keep
+    their Hangul body — the Latin-cut applies only to person-like spans.
+    """
+    while start < end and text[start].isspace():
+        start += 1
+    while end > start and text[end - 1].isspace():
+        end -= 1
+    surface = text[start:end]
+    if not surface:
+        return start, end
+
+    # shortcut: ambiguous three-syllable names keep their last syllable; revisit with annotated two-syllable-name cases.
+    if (category is not Category.ORG
+            and (re.fullmatch(r"[가-힣]{3}", surface)
+                 or len(surface) == 4 and surface[:2] in _COMPOUND_SURNAMES)
+            and is_korean_entity_candidate(surface, Category.PERSON)):
+        return start, end
+
+    # Latin entity followed immediately by Korean grammar/prose.
+    if category is not Category.ORG and any(
+        "A" <= ch <= "Z" or "a" <= ch <= "z" for ch in surface
+    ):
+        first_hangul = next(
+            (i for i, ch in enumerate(surface) if "가" <= ch <= "힣"), None
+        )
+        if first_hangul is not None:
+            end = start + first_hangul
+            while end > start and text[end - 1].isspace():
+                end -= 1
+            return start, end
+
+    if category is Category.ORG:
+        for particle in _ATTACHED_PARTICLES:
+            match = re.match(rf"^(.+?){particle}\s+(.+)$", surface)
+            if match and re.search(
+                rf"(?<![가-힣])(?:{_VERB_OR_PROSE_RE.pattern})(?![가-힣])", match.group(2)
+            ):
+                return start, start + len(match.group(1))
+
+    # A particle followed by whitespace marks the end of the entity.
+    for particle in _ATTACHED_PARTICLES:
+        match = re.match(rf"^([가-힣]{{2,24}}?){particle}(?=\s)", surface)
+        if match:
+            return start, start + len(match.group(1))
+
+    # Long particles can follow one-syllable given names; short endings are ambiguous.
+    for particle in _ATTACHED_PARTICLES:
+        if (surface.endswith(particle) and len(surface) - len(particle) >= 2
+                and (category is not Category.PERSON
+                     or len(surface.split()[-1]) - len(particle) >= (1 if len(particle) > 1 else 2))):
+            return start, end - len(particle)
+    return start, end
+
+
+def is_korean_entity_candidate(text: str, category: Category, *, person_context: bool = False) -> bool:
+    """Conservative grammatical gate for Korean PERSON/ORG NER candidates."""
+    surface = text.strip()
+    if not surface or not _HANGUL_RE.search(surface):
+        return True
+    if surface in _PUBLIC_BODIES:
+        return False
+    if _VERB_OR_PROSE_RE.search(surface) or re.search(r"[을를은는이가의]\s", surface):
+        return False
+    if category is Category.PERSON:
+        compact = "".join(surface.split())
+        if (person_context and re.fullmatch(r"[가-힣]{3,4}", compact)
+                and not any(ch in surface for ch in "\r\n\f")):
+            surface = compact
+        if not _is_plausible_korean_person_surface(surface):
+            return False
+        tokens = surface.split()
+        complete_han_name = (person_context and len(tokens) == 1 and surface.endswith("한")
+                             and (len(surface) == 3 or len(surface) == 4 and surface[:2] in _COMPOUND_SURNAMES))
+        if any(_person_noise_token(token) for token in tokens) and not complete_han_name:
+            return False
+        if surface in _KOREAN_GENERIC_ORGS:
+            return False
+        if surface in _KOREAN_ROLE_ALIASES or _trim_trailing_particles(surface) in _KOREAN_ROLE_ALIASES:
+            return False
+        return len(tokens) >= 2 or (
+            len(surface) <= 4 and surface[0] in _KOREAN_SURNAMES
+        )
+    if category is Category.ORG:
+        if surface in _KOREAN_GENERIC_ORGS:
+            return False
+        if not re.fullmatch(r"[가-힣A-Za-z0-9·&().\-\s]{2,40}", surface):
+            return False
+        if any("A" <= ch <= "Z" or "a" <= ch <= "z" for ch in surface):
+            return True
+        return surface.startswith(_KOREAN_ORG_PREFIXES) or surface.endswith(
+            _KOREAN_ORG_SUFFIXES
+        )
+    return True
+
+
+_KOREAN_ROLE_ALIASES = frozenset(
+    {
+        "갑", "을", "병", "정", "무", "기", "경", "신", "임", "계",
+        "법인", "회사", "당사자", "갑사", "을사", "인턴", "수습", "직원",
+        "근로자", "사용자", "위탁자", "수탁자", "위임인", "수임인",
+        "매도인", "매수인", "임대인", "임차인", "보증인", "채권자", "채무자",
+        "공급업자", "대리점", "공급자", "인수인", "양수인", "양도인", "승계인", "고용주", "송달인",
+        "갑인", "을인", "원고", "피고", "신청인", "피신청인",
+        # Case particles / honorifics / form labels mistaken for aliases.
+        "에게", "에게서", "께서", "에서", "으로", "로서", "로써",
+        "성명", "이름", "성함", "주소", "연락처", "전화", "생년월일",
+    }
+)
+_KOREAN_ORG_NAME_NOISE = frozenset(
+    {
+        "계약", "본계약", "용역", "공급", "판매", "구매", "서비스", "업무",
+        "프로젝트", "본", "상기", "하기", "해당", "관련", "당해", "위", "동",
+    }
+)
+
+
+def _trim_trailing_particles(surface: str) -> str:
+    """Drop Korean case particles glued to the end of an org/person surface."""
+    value = surface
+    while True:
+        trimmed = False
+        for particle in _ATTACHED_PARTICLES:
+            if value.endswith(particle) and len(value) - len(particle) >= 2:
+                value = value[: -len(particle)]
+                trimmed = True
+                break
+        if not trimmed:
+            return value
+
+
+def _is_plausible_suffix_org_name(name: str) -> bool:
+    """Reject particle-marked clause words before 주식회사 (e.g. 계약은 주식회사)."""
+    value = name.strip()
+    if len(value) < 2:
+        return False
+    if value.endswith(_ATTACHED_PARTICLES):
+        return False
+    trimmed = _trim_trailing_particles(value)
+    if (trimmed in _KOREAN_ORG_NAME_NOISE or trimmed in _KOREAN_GENERIC_ORGS
+            or value in _KOREAN_ROLE_ALIASES):
+        return False
+    if trimmed in _KOREAN_PERSON_COMMON_WORDS:
+        return False
+    return True
+
+
+_PREFIX_COMPANY_ENDINGS = ("은행", "회사", "공사", "조합", "협회", "재단", "병원", "학교")
+# A deleted page break glues the next title on. A short tail such as 연합회 stays.
+_GLUED_TITLE_MIN = 4
+
+
+def _prefix_company_name(hangul: str) -> str:
+    """Company after a leading mark, without the next word glued on."""
+    trimmed = _trim_trailing_particles(hangul)
+    cut_at = None
+    for ending in _PREFIX_COMPANY_ENDINGS:
+        at = trimmed.find(ending)
+        if at < 0:
+            continue
+        end = at + len(ending)
+        if len(trimmed) - end >= _GLUED_TITLE_MIN and (cut_at is None or end < cut_at):
+            cut_at = end
+    if cut_at is None:
+        return trimmed
+    return trimmed[:cut_at]
+
+
+def _won_amount_is_par(text: str, start: int) -> bool:
+    """1좌당 1원 and a 기준가격 of 1000원 are the fund's par, not a payment."""
+    window = text[max(0, start - 48) : start]
+    cut = max(window.rfind(mark) for mark in (".", "\n", "。"))
+    if cut >= 0:
+        window = window[cut + 1 :]
+    return "1좌" in window or "기준가격" in window
+
+
+def person_span_cuts_hangul_token(text: str, start: int, end: int, surface: str) -> bool:
+    """A clause word or a slice of a longer Hangul word is not a person.
+
+    A following case particle ("김민준은") stays. A preceding Hangul character
+    means the span started mid-word ("투자신탁금" cut to "신탁금").
+    """
+    if not surface or not any("가" <= ch <= "힣" for ch in surface):
+        return False
+    if surface in _KOREAN_PERSON_COMMON_WORDS:
+        return True
+    if start > 0 and "가" <= text[start - 1] <= "힣":
+        return True
+    rest = text[end:]
+    if rest and "가" <= rest[0] <= "힣":
+        return not any(rest.startswith(particle) for particle in _ATTACHED_PARTICLES)
+    return False
+
+
+def _is_distinctive_korean_alias(alias: str) -> bool:
+    """True when a (이하 '…') short name is a party alias, not a role word."""
+    value = alias.strip()
+    if not value or value in _KOREAN_ROLE_ALIASES:
+        return False
+    if re.fullmatch(r"[가-힣]{2,6}", value):
+        return (
+            value not in _KOREAN_PERSON_COMMON_WORDS
+            and value not in _KOREAN_GENERIC_ORGS
+            and value not in _KOREAN_ORG_NAME_NOISE
+        )
+    if re.fullmatch(r"[A-Z]{2,6}", value):
+        return True
+    return bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9 .'-]{0,20}", value))
+
+
+def _iter_korean_surface_hits(text: str, surface: str):
+    """Yield (start, end) for Hangul surfaces at token boundaries.
+
+    Allows a trailing particle (한빛은) but rejects embedding inside a longer
+    Hangul token (한빛 inside 한빛테크).
+    """
+    if not surface:
+        return
+    if any("가" <= ch <= "힣" for ch in surface):
+        pattern = re.compile(rf"(?<![가-힣]){re.escape(surface)}")
+        for match in pattern.finditer(text):
+            after = text[match.end() :]
+            if not after or not ("가" <= after[0] <= "힣"):
+                yield match.start(), match.end()
+                continue
+            for particle in _ATTACHED_PARTICLES:
+                if after.startswith(particle):
+                    rest = after[len(particle) :]
+                    if not rest or not ("가" <= rest[0] <= "힣"):
+                        yield match.start(), match.end()
+                    break
+    else:
+        for match in re.finditer(re.escape(surface), text):
+            yield match.start(), match.end()
+
+
+_LEGAL_ORG_PREFIX = (
+    r"(?:법무법인(?:\s*\(\s*유한\s*\))?|주식회사|유한회사|합자회사|"
+    r"합명회사|사단법인|재단법인)"
+)
+_LEGAL_ORG_RE = re.compile(
+    rf"(({_LEGAL_ORG_PREFIX})\s*([가-힣A-Za-z0-9·&.-]{{2,24}}))"
+)
+_LEGAL_ORG_SUFFIX_RE = re.compile(
+    r"(?<![가-힣A-Za-z0-9])"
+    r"(([A-Za-z0-9·&.-]*[가-힣A-Za-z0-9·&.-]{1,20})\s*"
+    r"(?:주식회사|유한회사|합자회사|합명회사|유한책임회사))"
+    r"(?=(?:과|와|은|는|이|가|을|를|의|,|\(|（|\"|'|\s|$))"
+)
+# "(주)" / "㈜" are the forms trust agreements use instead of "주식회사".
+_LEGAL_ORG_ABBREV_RE = re.compile(
+    r"(?<![가-힣A-Za-z0-9])"
+    r"(([가-힣]{2,30})(?:\(주\)|㈜|\(유\)|\(사\)))"
+)
+# The mark also sits in front: "㈜한국씨티은행". Folding turns ㈜ into "(주)".
+_LEGAL_ORG_MARK_PREFIX_RE = re.compile(
+    r"(?<![가-힣A-Za-z0-9])"
+    r"((?:㈜|\(주\)|\(유\)|\(사\))([가-힣]{2,30}))"
+)
+_PUBLIC_BODIES = frozenset({"금융투자협회"})
+_LATIN_NAME = (
+    r"[A-Z][A-Za-z'’.-]*(?:[ \t]+(?:[A-Z]\.|[A-Z][A-Za-z'’.-]*)){0,4}"
+)
+_BILINGUAL_CAPTION_NOUNS = frozenset({'original', 'copy', 'material', 'document', 'attachment', 'enclosure'})
+_BILINGUAL_CAPTION_MODIFIERS = frozenset({'enclosed', 'attached', 'public', 'certified', 'sealed', 'confidential'})
+_BILINGUAL_LEGAL_PAIRS = frozenset({
+    ('대상회사들', 'companies'), ('면책의무자', 'indemnifyingparty'),
+    ('면책대상자', 'indemnifiedparty'), ('정부기관', 'governmentalentity'),
+    ('인수권', 'warrant'), ('지분권', 'equityinterests'), ('법령', 'law'),
+    ('지식재산', 'intellectualproperty'), ('설립관련서류', 'organizationaldocuments'),
+    ('규정', 'stipulation'), ('판정', 'award'), ('명령', 'injunction'), ('면허', 'permit'),
+    ('현재상태보고', 'currentreport'), ('회사', "company'sannualreport"),
+    ('회사의연말보고서', "company'sannualreport"),
+    ('회사분기보고서', "company'squarterlyreport"),
+})
+_DEFINED_ALIAS_RE = re.compile(
+    rf"(?<![가-힣A-Za-z])([가-힣]{{2,6}}|{_LATIN_NAME})"
+    rf"\s*\(\s*이하\s*['\"“‘]([^'\"”’]{{1,20}})['\"”’]"
+)
+# Colon or whitespace after the label — but not a glued particle
+# ("당사자에게" has neither, so "에게" cannot be captured as a name).
+# Optional trailing case particle is outside the capture group.
+_LABELED_PERSON_SIMPLE_RE = re.compile(
+    r"(?:성\s*명|이\s*름|성함|신청인|신청자|민원인|청구인|"
+    r"기안자|결재자|검토자|보고자|보호자|대리인|참석자|"
+    r"당사자|원고|피고|고소인|수신자|발신자|수신인|"
+    r"피의자|피해자|용의자|참고인|증인|"
+    r"신고자|신고인|추천인|환자|"
+    r"대표자|담당자|"
+    r"계약자|임차인|임대인|보증인|피보험자|가입자|근로자|사원)"
+    r"(?:\s*[:：]\s*|[ \t]+)([가-힣]{2,4})"
+    r"(?:은|는|이|가|을|를|의|과|와)?"
+    r"(?=,|\.|\s|:|$)"
+)
+# Space-ok banking payee labels ("예금주 박지훈").
+_LABELED_PAYEE_RE = re.compile(
+    r"(?:예금주|수령인|수취인|입금자|송금인)\s+([가-힣]{2,4})"
+    r"(?:은|는|이|가|을|를|의)?"
+    r"(?=,|\.|\s|:|$)"
+)
+_EN_LABELED_KOREAN_PERSON_RE = re.compile(
+    r"\b(?i:contact|counsel|witness|reviewer|representative|notice[ \t]+to|copy[ \t]+to|Mr\.|Ms\.|Dr\.)"
+    r"[ \t]*:?[ \t]+([가-힣]{2,4})(?:에게|은|는|이|가|을|를|의)?(?=[,.;\s]|$)"
+)
+_NARRATIVE_KOREAN_PERSON_RE = re.compile(
+    r"(?<![가-힣])([가-힣]{3,4})(?:에게|은|는|이|가|의)[ \t]+"
+    r"(?=전달|교부|서명|검토|입회|확인|증명|작성|보관|인도)"
+)
+_SIGNATURE_KOREAN_PERSON_RE = re.compile(r"(?m)^([가-힣]{3,4})[ \t]*\n([^\n]+)")
+_DASHED_KOREAN_PERSON_RE = re.compile(r"[—–-][ \t]+([가-힣]{3,4})(?=[ \t]*(?:\n|$))")
+# Chat / transcript turn labels ("요병민: …") — 3–4 syllables, not form labels.
+_CHAT_SPEAKER_RE = re.compile(r"(?:(?<=\n)|^)([가-힣]{3,4})\s*:")
+_CHAT_SPEAKER_DENY = frozenset(
+    {
+        "이메일", "연락처", "계좌번호", "청구취지", "작성일자", "배포일자", "시행일자",
+        "생년월일", "주민번호", "참고사항", "문의하기", "신고인", "신고자", "피의자",
+        "피해자", "신청인", "신청자", "고소인", "참고인", "용의자", "참석자",
+        "보호자", "대리인", "기안자", "결재자", "검토자", "보고자", "민원인", "청구인",
+        "여권번호", "운전면허", "계좌번호", "사업자번호", "주민등록",
+        # Form / lease / payroll field labels that look like "Name:" turns.
+        "임대기간", "임차기간", "계약기간", "보증기간", "유효기간", "근로기간",
+        "월차임", "보증금", "목적물", "지급일", "입금일", "만기일", "개시일",
+        "작성일", "계약일", "체결일", "생년월", "계좌명",
+        "배송지", "수령지", "발송지", "보관소", "소재지",
+    }
+)
+# Field-label suffixes: "임대기간" / "작성일자" are not chat speakers even when
+# the first syllable is a surname (임, 작, …).
+_CHAT_SPEAKER_FORM_SUFFIXES = (
+    "기간", "일자", "번호", "주소", "금액", "일시", "사항", "여부", "방법",
+    "내용", "조건", "취지", "차임", "보증금", "목적물",
+)
+_TEAM_ORG_RE = re.compile(
+    r"(?<![가-힣])([가-힣]{2,12}(?:팀|본부|연구소|과학기술원))(?![가-힣])"
+)
+_REVERSE_BILINGUAL_PERSON_RE = re.compile(
+    r"(?<![A-Za-z])"
+    r"(?:[A-Z][A-Za-z'’.-]*(?:[ \t]+(?:[A-Z]\.|[A-Z][A-Za-z'’.-]*)){1,4})"
+    r"[ \t]*\([ \t]*"
+    r"([가-힣]{2,5}(?:[ \t]+[가-힣]{2,5}){0,2})"
+    r"[ \t]*\)"
+)
+_BILINGUAL_PERSON_RE = re.compile(
+    r"(?<![가-힣])"
+    r"([가-힣]{2,5}(?:[ \t]+[가-힣]{2,5}){0,2})"
+    r"[ \t]*\([ \t]*"
+    r"[A-Z][A-Za-z'’-]*(?:[ \t]+(?:[A-Z]\.|[A-Z][A-Za-z'’-]*)){1,4}"
+    r"[ \t]*\)"
+)
+_LABELED_PERSON_RE = re.compile(
+    rf"(?:수상후보자|후보자|성\s*명)(?:\s*[:：]\s*|\s+)({_KOREAN_NAME})"
+    rf"|(?:이름|대표자|담당자|작성자)\s*[:：]\s*({_KOREAN_NAME})"
+)
+_TITLED_PERSON_RE = re.compile(
+    rf"(?<![가-힣])({_KOREAN_NAME})[ \t]*"
+    rf"(?=교수님|교수|여사|사모님|변호사|회장|대표|이사장|판사|목사|박사|씨)"
+)
+_RELATION_PERSON_RE = re.compile(
+    rf"(?:아내|남편|딸|아들|배우자|부친|모친|자녀)\s+"
+    rf"({_KOREAN_NAME_TOKEN}[ \t]+{_KOREAN_NAME_TOKEN})"
+    rf"(?=\s+(?:여사(?:님)?(?:은|는|이|가|의)?|씨|남\b|여\b|불명\b|\d+\s*세))"
+)
+_NAMED_ORG_RE = re.compile(
+    r"(?<![가-힣])([가-힣A-Za-z][가-힣A-Za-z0-9·&().-]{1,35}"
+    r"(?:국제법률대학원|법률센터|복지센터|대학교|대학원|연구원|센터|학교|협회|재단|병원|은행))"
+    r"(?![가-힣])"
+)
+_COMPOUND_ORG_RE = re.compile(
+    r"(?<![가-힣])([가-힣A-Za-z0-9·&().-]{2,30}"
+    r"(?:대학교|대학원|대학|학교|센터|재단|병원|은행)[ \t]+"
+    r"[가-힣A-Za-z0-9·&().-]{2,30}"
+    r"(?:국제법률대학원|법률센터|복지센터|대학교|대학원|연구원|센터|학교|협회|재단|병원|은행))"
+    r"(?![가-힣])"
+)
+_OPTIONAL_DEFINED_ALIAS = r"(?:\s*\(\s*이하\s*['\"“‘][^'\"”’]{1,20}['\"”’]\s*\))?"
+_KO_PARTY = (
+    rf"(?:{_LEGAL_ORG_PREFIX}\s*[가-힣A-Za-z0-9·&.-]{{2,24}}|[가-힣]{{2,4}})"
+)
+_KO_OR_LATIN_PARTY = rf"(?:{_KO_PARTY}|{_LATIN_NAME})"
+_KO_PREAMBLE_RE = re.compile(
+    rf"(?<![가-힣A-Za-z])({_KO_OR_LATIN_PARTY}){_OPTIONAL_DEFINED_ALIAS}"
+    rf"\s*(?:과|와)\s+"
+    rf"({_KO_OR_LATIN_PARTY}){_OPTIONAL_DEFINED_ALIAS}"
+    rf"\s*(?:간에|사이에|사이의)"
+)
+_KR_PHONE_RE = re.compile(
+    r"(?<!\d)(0\d{1,2}[ \t-]\d{3,4}[ \t-]\d{4})(?!\d)"
+)
+# 2-digit years appear in spoken DOB ("87년 8월 16일"); 4-digit remains primary.
+_DATE_RE = re.compile(r"(?<!\d)(\d{2,4}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일)")
+_MONTH_RE = re.compile(
+    r"(?<!\d)(\d{2,4}\s*년\s*\d{1,2}\s*월)(?!\s*\d{1,2}\s*일)"
+)
+_DOTTED_DATE_RE = re.compile(
+    r"(?<!\d)(\d{4}\.\d{1,2}(?:\.\d{1,2})?)(?![\d.])"
+)
+_YEAR_RANGE_RE = re.compile(
+    r"(?<!\d)((?:19|20)\d{2}\s*(?:[~～–—-])\s*(?:(?:19|20)\d{2}|현재))(?!\d)"
+)
+_AMOUNT_RE = re.compile(
+    r"(?<![\d,.])((?:\d{1,3}(?:[,.]{1,2}\d{3})+|\d+)\s*원)"
+)
+_RESIDENT_ID_RE = re.compile(r"(?<!\d)(\d{6}\s*-\s*[1-8]\d{6})(?!\d)")
+_LABELED_RESIDENT_ID_RE = re.compile(
+    r"(?:주민등록번호|외국인등록번호)\s*[:：-]?\s*((?:\d[ \t-]*){7,}\d)"
+)
+_DRIVER_ID_RE = re.compile(
+    r"(?:운전면허번호|운전면허|면허번호|면허)\s*[:：]?\s*"
+    r"(\d{2}-\d{2}-\d{6}-\d{2})"
+)
+_BARE_DRIVER_ID_RE = re.compile(
+    r"(?<!\d)(\d{2}-\d{2}-\d{6}-\d{2})(?!\d)"
+)
+_PASSPORT_RE = re.compile(
+    r"(?:여권번호|여권)\s*[:：]?\s*"
+    r"([MmSsRrOoDd](?:\d{3}[A-Za-z]\d{4}|\d{8}))"
+)
+_BARE_PASSPORT_RE = re.compile(
+    r"(?<![A-Za-z0-9])([MmSsRrOoDd](?:\d{3}[A-Za-z]\d{4}|\d{8}))(?![A-Za-z0-9])"
+)
+# Korean bank account: common AAA-BB-CCCCCC (not 0-leading; phones are).
+_LABELED_BANK_ACCOUNT_RE = re.compile(
+    r"(?:계좌번호|계좌|입금계좌|은행계좌)\s*[:：]?\s*"
+    r"(\d{2,6}[-\s]?\d{2,6}[-\s]?\d{4,9})"
+)
+# Common domestic hyphen shapes (non-0 leading; phones are 0…).
+_BARE_BANK_ACCOUNT_RE = re.compile(
+    r"(?<!\d)("
+    r"[1-9]\d{2}-\d{2}-\d{6}"  # 3-2-6
+    r"|[1-9]\d{3}-\d{3}-\d{5,6}"  # 4-3-5/6
+    r"|[1-9]\d{5}-\d{2}-\d{6}"  # 6-2-6
+    r")(?!\d)"
+)
+_ID_LABEL_WINDOW = 24
+_RRN_LABELS = ("주민등록번호", "주민번호")
+_FRN_LABELS = ("외국인등록번호", "외국인번호", "FRN")
+_DRIVER_LABELS = ("운전면허번호", "운전면허", "면허번호")
+_PASSPORT_LABELS = ("여권번호", "여권", "passport")
+# Hyphenated 사업자등록번호 (3-2-5). Checksum-gated in detect().
+_BUSINESS_REG_RE = re.compile(r"(?<!\d)(\d{3}-\d{2}-\d{5})(?!\d)")
+# Labeled bare or hyphenated 10-digit BRN (cue required for unhyphenated).
+_LABELED_BUSINESS_REG_RE = re.compile(
+    r"(?:사업자등록번호|사업자번호|사업자\s*등록\s*번호|"
+    r"BRN|Business\s+Registration\s+Number)"
+    r"\s*[:：]?\s*((?:\d{3}-\d{2}-\d{5})|\d{10})"
+)
+# Spaces and tabs only after the colon. A newline is the next field, so a
+# blank "주소 :" must not capture "대표자 성명 : (인)" on the following line.
+_ADDRESS_RE = re.compile(r"(?:주\s*소|주소지)\s*[:：-][ \t]*([^\n]{5,})")
+# Road names may glue digits before 번길 ("산곡동로66번길"); district units
+# before the road are optional ("하남시 산곡동로…"); trailing (동) kept.
+_STREET_ADDRESS_RE = re.compile(
+    r"(?<![가-힣])((?:서울(?:특별시)?|부산(?:광역시)?|대구(?:광역시)?|인천(?:광역시)?|"
+    r"광주(?:광역시)?|대전(?:광역시)?|울산(?:광역시)?|세종(?:특별자치시)?|"
+    r"경기(?:도)?|경북|경상북도|경남|경상남도|충북|충청북도|충남|충청남도|"
+    r"전북|전라북도|전남|전라남도|강원(?:특별자치도)?|제주(?:특별자치도)?)"
+    r"\s+[가-힣]+(?:시|군|구)\s+(?:[가-힣0-9]+(?:시|군|구|읍|면|동)\s+){0,4}"
+    r"[가-힣0-9·-]+(?:로|길)\d*(?:번길)?\s*\d+(?:-\d+)?"
+    r"(?:\s*\([^)]*\))?"
+    r"(?:\s*,\s*\d+\s*층)?)"
+)
+
+
+def _span(
+    text: str,
+    match: re.Match[str],
+    group: int,
+    category: Category,
+    confidence: float,
+    source: Source,
+) -> TextSpan:
+    start, end = match.span(group)
+    return TextSpan(
+        start=start,
+        end=end,
+        text=text[start:end],
+        category=category,
+        confidence=confidence,
+        sources=[source],
+    )
+
+
+def _emit_surface(
+    text: str,
+    start: int,
+    end: int,
+    category: Category,
+    confidence: float,
+    source: Source,
+) -> TextSpan | None:
+    if category is Category.PERSON:
+        start, new_end = trim_korean_entity(text, start, end, category)
+        surface = text[start:new_end]
+    else:
+        surface = _trim_trailing_particles(text[start:end].strip())
+        new_end = start + len(surface)
+    if len(surface) < 2:
+        return None
+    # Re-anchor if leading whitespace was stripped from a wider match.
+    while start < new_end and text[start].isspace():
+        start += 1
+        surface = text[start:new_end]
+    if text[start:new_end] != surface:
+        idx = text.find(surface, start, end + 1)
+        if idx < 0:
+            return None
+        start, new_end = idx, idx + len(surface)
+    return TextSpan(
+        start=start,
+        end=new_end,
+        text=surface,
+        category=category,
+        confidence=confidence,
+        sources=[source],
+    )
+
+
+def _kr_phone_ok(value: str) -> bool:
+    digits = re.sub(r"\D", "", value)
+    return value.startswith("0") and 9 <= len(digits) <= 11
+
+
+def _near_labels(text: str, start: int, labels: tuple[str, ...]) -> bool:
+    head = text[max(0, start - _ID_LABEL_WINDOW) : start]
+    return any(label in head for label in labels)
+
+
+def _korean_resident_or_foreigner_ok(text: str, start: int, surface: str) -> bool:
+    """Accept checksum-valid RRN/FRN, post-2020 random-serial shapes, or a
+    nearby cue label (OCR-damaged IDs)."""
+    digits = re.sub(r"\D", "", surface)
+    if len(digits) != 13 or digits[6] not in "12345678":
+        return False
+    if checksums.korean_resident_or_foreigner_plausible(surface):
+        return True
+    labels = _RRN_LABELS if digits[6] in "1234" else _FRN_LABELS
+    return _near_labels(text, start, labels)
+
+
+class KoreanDetector:
+    """Detect high-value Korean PII only when the syntax supplies a clear cue."""
+
+    name = "korean"
+
+    def detect(self, text: str) -> list[TextSpan]:
+        from redactor.detection.unicode_fold import fold_for_detection, remap_spans
+        from redactor.detection.patterns import _trailing_org_name
+
+        source = text
+        text, offset_map = fold_for_detection(text)
+        if not _HANGUL_RE.search(text) and not _HANGUL_RE.search(source):
+            return []
+
+        spans: list[TextSpan] = []
+        org_ranges: list[tuple[int, int]] = []
+
+        def _add_org(full: TextSpan, short_name: str) -> None:
+            spans.append(full)
+            org_ranges.append((full.start, full.end))
+            if len(short_name) < 2:
+                return
+            for start, end in _iter_korean_surface_hits(text, short_name):
+                spans.append(
+                    TextSpan(
+                        start=start,
+                        end=end,
+                        text=short_name,
+                        category=Category.ORG,
+                        confidence=0.95,
+                        sources=[Source.STRUCTURE],
+                    )
+                )
+
+        suffix_matches = [m for m in _LEGAL_ORG_SUFFIX_RE.finditer(text)
+                          if _is_plausible_suffix_org_name(m.group(2))
+                          # Incorporation prose precedes a prefix company, not a suffix name.
+                          and not (m.group(2) == "설립된" and re.search(
+                              r"법(?:에)?\s*(?:따라|의하여)\s*$",
+                              text[max(0, m.start(1) - 24):m.start(1)]))]
+        for match in _LEGAL_ORG_RE.finditer(text):
+            # A legal form already ending a company cannot start a second one in its following prose.
+            if any(m.start(1) < match.start(1) < m.end(1) for m in suffix_matches):
+                continue
+            full = _emit_surface(
+                text, *match.span(1), Category.ORG, 0.98, Source.STRUCTURE
+            )
+            if full is None:
+                continue
+            raw_name = match.group(3)
+            short_name = _trim_trailing_particles(raw_name)
+            if (
+                raw_name in _KOREAN_PERSON_COMMON_WORDS
+                or raw_name in _KOREAN_ROLE_ALIASES
+                or raw_name in _CHAT_SPEAKER_DENY
+                or
+                short_name in _ATTACHED_PARTICLES
+                or short_name in _KOREAN_ROLE_ALIASES
+                or short_name in _KOREAN_ORG_NAME_NOISE
+            ):
+                continue
+            _add_org(full, short_name)
+
+        for match in suffix_matches:
+            short_raw = match.group(2)
+            if not _is_plausible_suffix_org_name(short_raw):
+                continue
+            full = _emit_surface(
+                text, *match.span(1), Category.ORG, 0.98, Source.STRUCTURE
+            )
+            if full is None:
+                continue
+            short_name = _trim_trailing_particles(short_raw)
+            _add_org(full, short_name)
+
+        for match in _LEGAL_ORG_ABBREV_RE.finditer(text):
+            short_raw = match.group(2)
+            if not _is_plausible_suffix_org_name(short_raw):
+                continue
+            full = _emit_surface(
+                text, *match.span(1), Category.ORG, 0.98, Source.STRUCTURE
+            )
+            if full is None:
+                continue
+            _add_org(full, _trim_trailing_particles(short_raw))
+
+        for match in _LEGAL_ORG_MARK_PREFIX_RE.finditer(text):
+            name = _prefix_company_name(match.group(2))
+            if len(name) < 2 or not _is_plausible_suffix_org_name(name):
+                continue
+            end = match.start(2) + len(name)
+            full = _emit_surface(
+                text, match.start(1), end, Category.ORG, 0.98, Source.STRUCTURE
+            )
+            if full is None:
+                continue
+            _add_org(full, name)
+
+        for match in _DEFINED_ALIAS_RE.finditer(text):
+            entity_start, entity_end = match.span(1)
+            entity = text[entity_start:entity_end]
+            contained_in_org = any(
+                a <= entity_start and entity_end <= b for a, b in org_ranges
+            )
+            entity_is_org = (contained_in_org or entity.startswith(_KOREAN_ORG_PREFIXES)
+                             or _trailing_org_name(entity))
+            # Curly-quote support is for confirmed companies, not legal definitions.
+            if not entity_is_org and text[match.start(2) - 1] in "“‘":
+                continue
+            # "금액(이하 "순자산총액")" defines a figure, not a party. A real
+            # head is a company already found, a Hangul personal name, or a
+            # Latin name such as "Helen Carter".
+            latin_name = re.fullmatch(_LATIN_NAME, entity.strip()) is not None
+            if (
+                not entity_is_org
+                and not latin_name
+                and not _is_plausible_korean_person_surface(entity)
+            ):
+                continue
+            category = Category.ORG if entity_is_org else Category.PERSON
+            if not contained_in_org:
+                spans.append(
+                    _span(
+                        text,
+                        match,
+                        1,
+                        category,
+                        0.95,
+                        Source.STRUCTURE,
+                    )
+                )
+            alias = match.group(2).strip()
+            if _is_distinctive_korean_alias(alias):
+                for start, end in _iter_korean_surface_hits(text, alias):
+                    spans.append(
+                        TextSpan(
+                            start=start,
+                            end=end,
+                            text=alias,
+                            category=category,
+                            confidence=0.9,
+                            sources=[Source.STRUCTURE],
+                        )
+                    )
+
+        for pattern in (_LABELED_PERSON_SIMPLE_RE, _LABELED_PAYEE_RE, _EN_LABELED_KOREAN_PERSON_RE):
+            for match in pattern.finditer(text):
+                start, end = trim_korean_entity(text, *match.span(1), Category.PERSON)
+                name = text[start:end]
+                if (
+                    len(name) < 2
+                    or name in _KOREAN_ROLE_ALIASES
+                    or name in _KOREAN_PERSON_COMMON_WORDS
+                    or not _is_plausible_korean_person_surface(name)
+                ):
+                    continue
+                if any(a <= start and end <= b for a, b in org_ranges):
+                    continue
+                spans.append(
+                    TextSpan(
+                        start=start,
+                        end=end,
+                        text=text[start:end],
+                        category=Category.PERSON,
+                        confidence=0.95,
+                        sources=[Source.STRUCTURE],
+                    )
+                )
+
+        for pattern in (_NARRATIVE_KOREAN_PERSON_RE, _SIGNATURE_KOREAN_PERSON_RE, _DASHED_KOREAN_PERSON_RE):
+            for match in pattern.finditer(text):
+                name = match.group(1)
+                if (name in _CHAT_SPEAKER_DENY or name.endswith(_CHAT_SPEAKER_FORM_SUFFIXES)
+                        or not is_korean_entity_candidate(name, Category.PERSON, person_context=True)
+                        or any(a <= match.start(1) < b for a, b in org_ranges)):
+                    continue
+                if pattern is _SIGNATURE_KOREAN_PERSON_RE and not _trailing_org_name(match.group(2)):
+                    continue
+                if pattern is _DASHED_KOREAN_PERSON_RE and not _trailing_org_name(text[:match.start()].split("\n")[-1].strip()):
+                    continue
+                spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
+
+        for match in _CHAT_SPEAKER_RE.finditer(text):
+            name = match.group(1)
+            if (
+                name in _CHAT_SPEAKER_DENY
+                or name in _KOREAN_ROLE_ALIASES
+                or name.endswith(_CHAT_SPEAKER_FORM_SUFFIXES)
+                or name[0] not in _KOREAN_SURNAMES
+                or not _is_plausible_korean_person_surface(name)
+            ):
+                continue
+            spans.append(
+                _span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE)
+            )
+
+        for match in _TEAM_ORG_RE.finditer(text):
+            surface = match.group(1)
+            if (
+                len(surface) < 3
+                or surface in _KOREAN_GENERIC_ORGS
+                or surface in _KOREAN_ORG_NAME_NOISE
+            ):
+                continue
+            org = _span(text, match, 1, Category.ORG, 0.9, Source.STRUCTURE)
+            spans.append(org)
+            org_ranges.append((org.start, org.end))
+
+        from redactor.detection.korean_names import (
+            iter_hangul_hanja_pairs,
+            iter_standalone_hanja_names,
+        )
+
+        for hangul_span, hanja_span, hangul, hanja in iter_hangul_hanja_pairs(text):
+            for start, end, surface in (
+                (*hangul_span, hangul),
+                (*hanja_span, hanja),
+            ):
+                spans.append(
+                    TextSpan(
+                        start=start,
+                        end=end,
+                        text=surface,
+                        category=Category.PERSON,
+                        confidence=0.96,
+                        sources=[Source.STRUCTURE],
+                    )
+                )
+        for start, end, _hangul in iter_standalone_hanja_names(text):
+            spans.append(
+                TextSpan(
+                    start=start,
+                    end=end,
+                    text=text[start:end],
+                    category=Category.PERSON,
+                    confidence=0.9,
+                    sources=[Source.STRUCTURE],
+                )
+            )
+
+        # Hangul (Romanization) / Romanization (Hangul) bilingual person forms.
+        from redactor.detection.precision import looks_distinctive
+        from redactor.detection.patterns import _NAME_CUES
+
+        def latin_is_caption(latin, match):
+            tokens = latin.split()
+            if len(tokens) < 2:
+                return False
+            tail = tokens[-1].casefold()
+            noun = tail[:-3] + 'y' if tail.endswith('ies') else tail.removesuffix('s')
+            prefix = text[max(0, match.start()-40):match.start()]
+            explicit_name_field = re.search(
+                r'(?<![A-Za-z])(?:' + '|'.join(re.escape(cue) for cue in _NAME_CUES) + r')\s*[:：]\s*$',
+                prefix, re.IGNORECASE)
+            return (tokens[0].casefold() in _BILINGUAL_CAPTION_MODIFIERS
+                    and noun in _BILINGUAL_CAPTION_NOUNS and not looks_distinctive(latin)
+                    and not explicit_name_field and not has_korean_person_context(text, *match.span()))
+
+        def is_bilingual_prose(hangul, latin, match):
+            words = hangul.split()
+            numbered = (re.fullmatch(r"M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})", latin, re.IGNORECASE)
+                        and (latin.islower() or latin.isupper())
+                        and (len(words) != 1 or not is_korean_entity_candidate(hangul, Category.PERSON)
+                             or hangul in {"또는", "내지", "및", "조건", "사항", "해당", "항목",
+                                           "전항", "조항", "다음", "아래", "상기"}))
+            definition = (_trim_trailing_particles(''.join(words)),
+                          ''.join(latin.split()).casefold().replace('’', "'")) in _BILINGUAL_LEGAL_PAIRS
+            return (numbered or definition) and not has_korean_person_context(text, *match.span())
+
+        for match in re.finditer(
+            r"(?<![가-힣])([가-힣]{2,4}(?:\s+[가-힣]{2,4}){0,2})\s*[（(]\s*"
+            r"([A-Za-z][A-Za-z'’\-\s]{1,40}?)\s*[）)]",
+            text,
+        ):
+            if is_bilingual_prose(match.group(1), match.group(2), match):
+                continue
+            spans.append(_span(text, match, 1, Category.PERSON, 0.95, Source.STRUCTURE))
+            if not latin_is_caption(match.group(2), match):
+                spans.append(_span(text, match, 2, Category.PERSON, 0.95, Source.STRUCTURE))
+        for match in re.finditer(
+            r"(?<![A-Za-z])([A-Za-z][A-Za-z'’\-\s]{1,40}?)\s*[（(]\s*"
+            r"([가-힣]{2,4}(?:\s+[가-힣]{2,4}){0,2})\s*[）)]",
+            text,
+        ):
+            if is_bilingual_prose(match.group(2), match.group(1), match):
+                continue
+            if not latin_is_caption(match.group(1), match):
+                spans.append(_span(text, match, 1, Category.PERSON, 0.95, Source.STRUCTURE))
+            spans.append(_span(text, match, 2, Category.PERSON, 0.95, Source.STRUCTURE))
+
+        for match in _KO_PREAMBLE_RE.finditer(text):
+            for group in (1, 2):
+                party = _emit_surface(
+                    text, *match.span(group), Category.PERSON, 0.95, Source.STRUCTURE
+                )
+                if party is None:
+                    continue
+                if party.text.startswith(_KOREAN_ORG_PREFIXES) or any(
+                    a <= party.start and party.end <= b for a, b in org_ranges
+                ):
+                    party = TextSpan(
+                        start=party.start,
+                        end=party.end,
+                        text=party.text,
+                        category=Category.ORG,
+                        confidence=0.95,
+                        sources=[Source.STRUCTURE],
+                    )
+                    org_ranges.append((party.start, party.end))
+                elif any("A" <= ch <= "Z" or "a" <= ch <= "z" for ch in party.text):
+                    pass  # Latin party name from hybrid preamble
+                elif (
+                    party.text in _KOREAN_ROLE_ALIASES
+                    or not _is_plausible_korean_person_surface(party.text)
+                ):
+                    continue
+                spans.append(party)
+
+        for pattern in (_BILINGUAL_PERSON_RE, _REVERSE_BILINGUAL_PERSON_RE):
+            for match in pattern.finditer(text):
+                latin = re.sub(r"[가-힣()（）]", "", match.group(0)).strip()
+                if is_bilingual_prose(match.group(1), latin, match):
+                    continue
+                spans.append(
+                    _span(text, match, 1, Category.PERSON, 0.98, Source.STRUCTURE)
+                )
+
+        for pattern in (_LABELED_PERSON_RE, _RELATION_PERSON_RE):
+            for match in pattern.finditer(text):
+                group = next(
+                    (i for i in range(1, (match.lastindex or 0) + 1) if match.group(i)),
+                    1,
+                )
+                person = match.group(group).strip()
+                if not _is_plausible_korean_person_surface(person):
+                    continue
+                start = match.start(group)
+                end = start + len(person)
+                spans.append(
+                    TextSpan(
+                        start=start,
+                        end=end,
+                        text=text[start:end],
+                        category=Category.PERSON,
+                        confidence=0.95,
+                        sources=[Source.STRUCTURE],
+                    )
+                )
+
+        for match in _TITLED_PERSON_RE.finditer(text):
+            trimmed = _trim_titled_person_candidate(text, *match.span(1))
+            if trimmed is None:
+                continue
+            start, end = trimmed
+            spans.append(
+                TextSpan(
+                    start=start,
+                    end=end,
+                    text=text[start:end],
+                    category=Category.PERSON,
+                    confidence=0.95,
+                    sources=[Source.STRUCTURE],
+                )
+            )
+
+        for pattern in (_COMPOUND_ORG_RE, _NAMED_ORG_RE):
+            for match in pattern.finditer(text):
+                organization = _span(
+                    text, match, 1, Category.ORG, 0.9, Source.STRUCTURE
+                )
+                if organization.text in _PUBLIC_BODIES:
+                    continue
+                # "관광협회\n중앙회" is one name. The suffix match ends at 협회.
+                if re.match(r"\s*중앙회", text[organization.end :]):
+                    continue
+                if is_korean_entity_candidate(organization.text, Category.ORG):
+                    spans.append(organization)
+
+        for match in _KR_PHONE_RE.finditer(text):
+            if _kr_phone_ok(match.group(1)):
+                spans.append(
+                    _span(text, match, 1, Category.PHONE, 0.95, Source.REGEX)
+                )
+
+        for match in _LABELED_BUSINESS_REG_RE.finditer(text):
+            if checksums.korean_business_reg_ok(match.group(1)):
+                spans.append(
+                    _span(text, match, 1, Category.GOV_ID, 0.99, Source.REGEX)
+                )
+        for match in _BUSINESS_REG_RE.finditer(text):
+            if checksums.korean_business_reg_ok(match.group(1)):
+                spans.append(
+                    _span(text, match, 1, Category.GOV_ID, 0.95, Source.REGEX)
+                )
+
+        from redactor.detection.dates import classify_date, has_personal_date_cue
+
+        for pattern, confidence in (
+            (_DATE_RE, 0.98),
+            (_MONTH_RE, 0.9),
+            (_DOTTED_DATE_RE, 0.95),
+            (_YEAR_RANGE_RE, 0.9),
+        ):
+            for match in pattern.finditer(text):
+                start, end = match.span(1)
+                surface = text[start:end]
+                year_token = surface.split("년", 1)[0].strip()
+                # Two-digit years are spoken DOB only; require a personal cue.
+                if year_token.isdigit() and len(year_token) == 2:
+                    if pattern is _YEAR_RANGE_RE:
+                        continue
+                    if not has_personal_date_cue(text, start, end):
+                        continue
+                spans.append(
+                    TextSpan(
+                        start=start,
+                        end=end,
+                        text=surface,
+                        category=classify_date(text, start, end),
+                        confidence=confidence,
+                        sources=[Source.REGEX],
+                    )
+                )
+
+        for match in _AMOUNT_RE.finditer(text):
+            if _won_amount_is_par(text, match.start(1)):
+                continue
+            spans.append(_span(text, match, 1, Category.AMOUNT, 0.98, Source.REGEX))
+
+        for match in _RESIDENT_ID_RE.finditer(text):
+            if _korean_resident_or_foreigner_ok(text, match.start(1), match.group(1)):
+                surface = match.group(1)
+                conf = (
+                    0.99
+                    if (
+                        checksums.korean_resident_id_ok(surface)
+                        or checksums.korean_foreigner_id_ok(surface)
+                    )
+                    else 0.88
+                )
+                spans.append(
+                    _span(text, match, 1, Category.GOV_ID, conf, Source.REGEX)
+                )
+        for match in _LABELED_RESIDENT_ID_RE.finditer(text):
+            spans.append(_span(text, match, 1, Category.GOV_ID, 0.95, Source.REGEX))
+
+        for match in _DRIVER_ID_RE.finditer(text):
+            if checksums.korean_driver_license_ok(match.group(1)):
+                spans.append(
+                    _span(text, match, 1, Category.GOV_ID, 0.99, Source.REGEX)
+                )
+        for match in _BARE_DRIVER_ID_RE.finditer(text):
+            if checksums.korean_driver_license_ok(match.group(1)):
+                spans.append(
+                    _span(text, match, 1, Category.GOV_ID, 0.92, Source.REGEX)
+                )
+
+        for match in _PASSPORT_RE.finditer(text):
+            if checksums.korean_passport_ok(match.group(1)):
+                spans.append(
+                    _span(text, match, 1, Category.GOV_ID, 0.99, Source.REGEX)
+                )
+        for match in _BARE_PASSPORT_RE.finditer(text):
+            if checksums.korean_passport_ok(match.group(1)):
+                spans.append(
+                    _span(text, match, 1, Category.GOV_ID, 0.9, Source.REGEX)
+                )
+
+        for match in _LABELED_BANK_ACCOUNT_RE.finditer(text):
+            digits = re.sub(r"\D", "", match.group(1))
+            if 10 <= len(digits) <= 14 and not digits.startswith("0"):
+                spans.append(
+                    _span(text, match, 1, Category.BANK, 0.95, Source.REGEX)
+                )
+        for match in _BARE_BANK_ACCOUNT_RE.finditer(text):
+            spans.append(
+                _span(text, match, 1, Category.BANK, 0.9, Source.REGEX)
+            )
+
+        for pattern, category, confidence in (
+            (_ADDRESS_RE, Category.ADDRESS, 0.95),
+            (_STREET_ADDRESS_RE, Category.ADDRESS, 0.95),
+        ):
+            for match in pattern.finditer(text):
+                spans.append(
+                    _span(text, match, 1, category, confidence, Source.REGEX)
+                )
+
+        unique: dict[tuple[int, int, Category], TextSpan] = {}
+        for span in spans:
+            unique.setdefault((span.start, span.end, span.category), span)
+        remapped = remap_spans(
+            sorted(unique.values(), key=lambda span: (span.start, span.end)),
+            offset_map,
+            source,
+        )
+        # NFKC folds ㈜ to "(" and the detector keeps only that first character,
+        # so the circled form has to be read on the original string.
+        seen = {(span.start, span.end, span.category) for span in remapped}
+        for match in _LEGAL_ORG_ABBREV_RE.finditer(source):
+            if "㈜" not in match.group(1):
+                continue
+            short_raw = match.group(2)
+            if not _is_plausible_suffix_org_name(short_raw):
+                continue
+            full = _emit_surface(
+                source, *match.span(1), Category.ORG, 0.98, Source.STRUCTURE
+            )
+            if full is None:
+                continue
+            key = (full.start, full.end, full.category)
+            if key not in seen:
+                remapped.append(full)
+                seen.add(key)
+        return sorted(remapped, key=lambda span: (span.start, span.end))

@@ -1,0 +1,131 @@
+<!doctype html>
+<!-- Root launcher: double-click this file to reach the Black-Bar app.
+     It probes the local server and redirects when it is up; otherwise it
+     shows how to start it. Fully offline — no external resources. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Black-Bar</title>
+    <style>
+      :root {
+        --paper: #f3f2ee; --panel: #fcfcfb; --border: #e3e1da; --ink: #16181d;
+        --muted: #76787f; --ok: #2d7a52; --warn: #8a6d1a;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; min-height: 100dvh; display: flex; align-items: center;
+        justify-content: center; color: var(--ink);
+        background: radial-gradient(900px 420px at 70% -10%, rgba(64, 85, 200, 0.05), transparent 60%), var(--paper);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        background: var(--panel); border: 1px solid var(--border);
+        border-radius: 14px; padding: 44px 52px; max-width: 560px;
+        box-shadow: 0 2px 6px rgba(42, 40, 34, 0.09), 0 8px 24px rgba(42, 40, 34, 0.07);
+        text-align: center;
+      }
+      h1 { margin: 0 0 8px; font-size: 40px; letter-spacing: -0.03em; font-weight: 650; }
+      h1 .bar {
+        display: inline-block; width: 0.6em; height: 0.16em; background: var(--ink);
+        border-radius: 2px; margin: 0 0.06em; vertical-align: 0.07em;
+      }
+      .tagline { color: var(--muted); margin: 0 0 26px; line-height: 1.6; text-wrap: balance; }
+      .status { font-size: 14.5px; margin: 18px 0; }
+      .status.ok { color: var(--ok); }
+      .status.down { color: var(--warn); }
+      a.button {
+        display: inline-block; padding: 11px 30px; border-radius: 8px;
+        background: var(--ink); color: var(--paper); text-decoration: none;
+        font-size: 15.5px; font-weight: 500;
+        transition: transform 120ms ease, box-shadow 180ms ease;
+      }
+      a.button:hover { box-shadow: 0 4px 14px rgba(42, 40, 34, 0.2); }
+      a.button:active { transform: translateY(1px); }
+      a.button.disabled { background: var(--border); color: var(--muted); pointer-events: none; }
+      pre {
+        text-align: left; background: var(--paper); border: 1px solid var(--border);
+        border-radius: 8px; padding: 14px 16px; font-size: 13px; overflow-x: auto;
+        font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      }
+      .hint { color: var(--muted); font-size: 13px; margin-top: 18px; line-height: 1.55; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Black<span class="bar" aria-hidden="true"></span>Bar</h1>
+      <p class="tagline">
+        Local-first PDF redaction for confidential documents. Nothing leaves this machine except the
+        redacted files you choose to export.
+      </p>
+
+      <div id="status" class="status">Checking for the local server…</div>
+      <a id="open" class="button disabled" href="#">Open the app</a>
+
+      <div id="howto" style="display: none">
+        <p>The server is not running yet. Start it from the project folder:</p>
+        <pre>.venv/bin/redactor serve</pre>
+        <p class="hint">
+          This page keeps checking and will light up the button as soon as the
+          server answers on <span id="ports-label"></span>.
+        </p>
+      </div>
+    </main>
+
+    <script>
+      // Default serve port first, then the dev-preview port.
+      const PORTS = [8000, 8642];
+      document.getElementById("ports-label").textContent =
+        PORTS.map((p) => "127.0.0.1:" + p).join(" or ");
+
+      async function probe(port) {
+        // From file:// the response is opaque (no CORS), but resolving at all
+        // means something answered on that port.
+        try {
+          await fetch(`http://127.0.0.1:${port}/api/v1/health`, {
+            mode: "no-cors",
+            signal: AbortSignal.timeout(1200),
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      async function check() {
+        for (const port of PORTS) {
+          if (await probe(port)) return port;
+        }
+        return null;
+      }
+
+      const statusEl = document.getElementById("status");
+      const openEl = document.getElementById("open");
+      const howtoEl = document.getElementById("howto");
+
+      async function tick() {
+        const port = await check();
+        if (port) {
+          const url = `http://127.0.0.1:${port}/`;
+          statusEl.textContent = `Server running on port ${port}.`;
+          statusEl.className = "status ok";
+          openEl.classList.remove("disabled");
+          openEl.href = url;
+          howtoEl.style.display = "none";
+          // If this page was opened directly (file://), jump straight in.
+          if (location.protocol === "file:" && !sessionStorage.getItem("stay")) {
+            location.href = url;
+          }
+        } else {
+          statusEl.textContent = "Server not running.";
+          statusEl.className = "status down";
+          openEl.classList.add("disabled");
+          howtoEl.style.display = "block";
+        }
+      }
+
+      tick();
+      setInterval(tick, 2000);
+    </script>
+  </body>
+</html>

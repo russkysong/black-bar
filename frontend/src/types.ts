@@ -1,0 +1,120 @@
+// Mirrors src/redactor/api/schemas.py and models.py.
+
+export type Category =
+  | 'person' | 'org' | 'address' | 'phone' | 'email'
+  | 'amount' | 'date' | 'date_operative' | 'id' | 'ssn' | 'credit_card' | 'bank'
+  | 'gov_id' | 'ip' | 'url' | 'crypto' | 'jurisdiction' | 'other'
+
+export type ProposalStatus = 'proposed' | 'accepted' | 'rejected'
+
+export type Sensitivity = 'high' | 'medium' | 'low' | 'review'
+
+// COORDINATE CONTRACT: PDF points, top-left origin, y-down (PyMuPDF).
+// Conversion to canvas pixels is a pure scale factor — see lib/coords.ts.
+export interface RedactionBox {
+  page: number
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+export interface TextSpan {
+  start: number
+  end: number
+  text: string
+  category: Category
+  confidence: number
+  sources: string[]
+  sensitivity: Sensitivity
+}
+
+export type ExportMode = 'box' | 'label' | 'replace'
+
+export interface Proposal {
+  id: string
+  span: TextSpan | null
+  boxes: RedactionBox[]
+  status: ProposalStatus
+  replacement: string | null
+}
+
+export interface ScannedPage {
+  page: number
+  extractable_chars: number
+  ocr_used: boolean
+  ocr_skip_reason?: string | null
+}
+
+export interface DocumentMeta {
+  id: string
+  filename: string
+  page_count: number
+  page_sizes: [number, number][]
+  sha256: string
+  scanned_pages: ScannedPage[]
+  kind: 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'html' | 'md'
+}
+
+export type DetectionLevel = 'standard' | 'thorough'
+
+export interface DetectionState {
+  status: 'idle' | 'running' | 'done' | 'error'
+  /** @deprecated Always 0 — detection is indeterminate. */
+  done_chunks: number
+  /** @deprecated Always 0 — detection is indeterminate. */
+  total_chunks: number
+  warnings: string[]
+  error: string | null
+  mode?: string | null
+  /** Counsel-facing level: standard (default) | thorough */
+  level?: DetectionLevel | string | null
+  active_level?: DetectionLevel | string | null
+}
+
+export interface DocumentResponse {
+  meta: DocumentMeta
+  detection: DetectionState
+  proposal_count: number
+  exported: boolean
+}
+
+export interface JobStatus {
+  doc_id: string
+  status: string
+  /** @deprecated Always 0 — detection is indeterminate. */
+  done_chunks: number
+  /** @deprecated Always 0 — detection is indeterminate. */
+  total_chunks: number
+  warnings: string[]
+  error: string | null
+  proposal_count: number
+}
+
+export interface ExportResponse {
+  extraction_safe: boolean
+  redacted_url: string
+  manifest_url: string
+  receipt_url?: string
+  legend_url: string | null
+  censored_url: string | null
+}
+
+export interface ExportRefusal {
+  code:
+    | 'no_redactions'
+    | 'scanned_pages'
+    | 'verification_failed'
+    | 'replacement_collision'
+    | 'review_incomplete'
+    | string
+  /** Human message (same as message; kept for older UI code). */
+  detail: string
+  /** Preferred human message from the unified envelope. */
+  message?: string
+  leaks: string[]
+}
+
+export interface ConfigResponse {
+  tools: Record<string, boolean>
+}

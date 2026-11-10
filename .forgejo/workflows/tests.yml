@@ -1,0 +1,90 @@
+# Codeberg/Forgejo Actions workflow. Enable Actions in repo Settings → Units.
+# Runner labels and limits: https://codeberg.org/actions/meta
+# (codeberg-medium = 4 CPU / 8 GB / ~10 min per job). The pytest suite and the
+# contract regression set each need the spaCy models, LibreOffice (PDF proofs)
+# and tesseract, and together they do not fit one 10-minute job, so they run
+# as parallel jobs. The pytest suite alone also hits that cap: on fd6d03e it
+# passed (1786) in 7m20s, then the runner cancelled the job during cleanup.
+# Two shards (tests/conftest.py, PYTEST_SHARD=k/n) are disjoint and together
+# run every selected test. timeout-minutes cannot raise the runner cap.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  pytest:
+    runs-on: codeberg-medium
+    # Setup (apt LibreOffice/tesseract + spaCy models) plus the full suite
+    # crosses the runner's 10-minute cap even when every test has passed.
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system packages (LibreOffice, tesseract, CJK fonts)
+        run: |
+          SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO=sudo
+          $SUDO apt-get update -qq
+          $SUDO apt-get install -y -qq --no-install-recommends \
+            libreoffice-writer-nogui fonts-noto-cjk fonts-liberation \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-kor
+
+      - name: Install package and test deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Install spaCy models
+        run: |
+          python -m spacy download en_core_web_md
+          python -m spacy download ko_core_news_sm
+          python -m spacy download xx_ent_wiki_sm
+
+      - name: Run test suite shard ${{ matrix.shard }}/2 (contract regression set runs in its own job)
+        env:
+          PYTEST_SHARD: ${{ matrix.shard }}/2
+        run: python -m pytest -m "not slow and not regression"
+
+  regression:
+    runs-on: codeberg-medium
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system packages (LibreOffice, tesseract, CJK fonts)
+        run: |
+          SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO=sudo
+          $SUDO apt-get update -qq
+          $SUDO apt-get install -y -qq --no-install-recommends \
+            libreoffice-writer-nogui fonts-noto-cjk fonts-liberation \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-kor
+
+      - name: Install package and test deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Install spaCy models
+        run: |
+          python -m spacy download en_core_web_md
+          python -m spacy download ko_core_news_sm
+          python -m spacy download xx_ent_wiki_sm
+
+      - name: Run contract regression set
+        run: make regress PYTHON=python

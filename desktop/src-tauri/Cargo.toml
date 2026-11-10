@@ -1,0 +1,12 @@
+[package]
+name = "blackbar-desktop"
+version = "0.2.0-alpha.1"
+description = "Blackbar desktop shell"
+authors = ["Blackbar contributors"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

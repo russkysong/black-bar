@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+<meta name="google-site-verification" content="sLnJFJWsGQRFR6Nopx1Qdkc7K1fflX_CfF9jTATCfhA" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Black-Bar: Local Redaction for PDFs, Office Files &amp; Images</title>
+  <meta name="description" content="Black-Bar removes sensitive text from PDF, Word, PowerPoint, Excel, HTML, Markdown and image files on your own machine, then checks that it's really gone.">
+  <link rel="canonical" href="https://blackbar.pages.dev/">
+  <link rel="manifest" href="/manifest.json">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://blackbar.pages.dev/">
+  <meta property="og:title" content="Black-Bar: Local Redaction for PDFs, Office Files &amp; Images">
+  <meta property="og:description" content="Black-Bar removes sensitive text from PDF, Word, PowerPoint, Excel, HTML, Markdown and image files on your own machine, then checks that it's really gone.">
+  <meta property="og:image" content="https://blackbar.pages.dev/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Black-Bar wordmark with redaction bar, ink on paper">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Black-Bar: Local Redaction for PDFs, Office Files &amp; Images">
+  <meta name="twitter:description" content="Black-Bar removes sensitive text from PDF, Word, PowerPoint, Excel, HTML, Markdown and image files on your own machine, then checks that it's really gone.">
+  <meta name="twitter:image" content="https://blackbar.pages.dev/og.png">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="landing.css">
+  <script src="walkthrough.js" defer></script>
+  <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "98ec71df03534eaeaf5a1f7c012f5cae"}'></script><!-- End Cloudflare Web Analytics -->
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <nav aria-label="Primary">
+    <div class="wrap">
+      <a class="brand" href="./">
+        <svg aria-hidden="true" viewBox="0 0 22 22"><rect x="3" y="3" width="16" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M6 11h10" stroke="currentColor" stroke-width="5"/></svg>
+        Black-Bar
+      </a>
+      <div class="links">
+        <a href="#walkthrough">Walkthrough</a>
+        <a href="https://codeberg.org/russkysong/black-bar">Codeberg</a>
+      </div>
+    </div>
+  </nav>
+
+  <main id="main" class="wrap" tabindex="-1">
+    <header class="hero home-hero">
+      <div>
+        <h1>Redact sensitive documents on your computer.</h1>
+        <p class="intro">
+          Black-Bar is a redaction app you run on your own computer. It finds names, addresses, amounts, account numbers and other sensitive details in PDF, Word, PowerPoint, Excel, HTML, Markdown and image files, and you accept or reject each one. It then deletes the text from the file itself and destroys the image pixels under every box, rather than drawing a black rectangle over it. Before any export, independent extractors re-read the result, and if anything you redacted can still be recovered, the export is refused.
+        </p>
+        <div class="actions"><a class="button" href="#start">Run locally</a></div>
+      </div>
+      <figure class="hero-preview">
+        <img src="assets/ui_review_nist_2026.jpg" alt="Black-Bar review workspace with a document, redaction suggestions, and a PDF preview" width="1920" height="1200">
+      </figure>
+    </header>
+
+    <section class="walkthrough" id="walkthrough" aria-labelledby="walkthrough-heading">
+      <h2 id="walkthrough-heading">See how Black-Bar redacts</h2>
+      <p>Compare a sample contract with the redacted result. Switch styles to see how names, contact details, amounts, and IDs are handled.</p>
+      <div data-walkthrough></div>
+      <noscript><p>Enable JavaScript to try the interactive redaction.</p></noscript>
+    </section>
+
+    <section class="setup" id="start" aria-labelledby="setup-heading">
+      <h2 id="setup-heading">Run locally</h2>
+      <p>PDF, Word, PowerPoint, Excel, HTML, Markdown, and images.</p>
+      <a href="https://codeberg.org/russkysong/black-bar/src/branch/main/docs/LOCALHOST.md">Open the install guide</a>
+      <details>
+        <summary>Setup commands · macOS / Linux</summary>
+        <p>Requires Git, Python 3.10+, and Node.js 20.19+ (20.x) or 22.12+.</p>
+        <pre>git clone https://codeberg.org/russkysong/black-bar.git
+cd black-bar
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/python -m spacy download en_core_web_md
+.venv/bin/python -m spacy download ko_core_news_sm
+(cd frontend &amp;&amp; npm ci &amp;&amp; npm run build)
+.venv/bin/redactor doctor
+.venv/bin/redactor serve</pre>
+        <p>Open <a href="http://127.0.0.1:8000">127.0.0.1:8000</a> after the server starts.</p>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <a href="https://www.russkysong.com/">russkysong</a>
+      <div class="links">
+        <a href="https://dualdraft.pages.dev/">DualDraft</a>
+        <a href="https://codeberg.org/russkysong/black-bar">Codeberg</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

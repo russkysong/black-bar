@@ -1,0 +1,530 @@
+"""Hybrid detection engine: run layers, merge spans, propagate entities.
+
+Merge policy: union all layers; a span fully contained in another is absorbed
+(sources merged, max confidence). Partially overlapping spans are both kept —
+redaction covers their union, and dropping either could under-cover.
+
+Entity propagation is the recall multiplier: once any layer confirms a
+person/org surface form anywhere, every other occurrence of that name in the
+document becomes a proposal too — including ALL-CAPS signature blocks and,
+for persons, standalone surnames. Matching uses the same case-insensitive,
+Unicode-folded term matcher as watchlist/search, because export verification
+case-folds accepted surfaces.
+"""
+
+from __future__ import annotations
+
+import bisect
+from copy import deepcopy
+import logging
+import re
+
+from redactor.detection.base import Detector
+from redactor.detection.patterns import (
+    _GIVEN_NAMES,
+    _NAME_STOPWORDS,
+    _ORG_BLANK_LINE_RE,
+    _is_det_alias,
+    _org_stem_is_distinctive,
+    _shrink_org,
+    _shrink_person,
+    _trailing_org_name,
+)
+from redactor.detection.sensitivity import assign_sensitivity
+from redactor.detection.structure import (
+    _ORG_SUFFIX_RE,
+    _suffix_only_party,
+    collect_defined_term_labels,
+)
+from redactor.models import Category, Source, TextSpan
+
+# Last tokens of a place or a clause, not a person. "Montgomery" stays a
+# given name so a real Montgomery still propagates; "Montgomery County"
+# must not copy bare "County".
+_GEO_CLAUSE_TOKENS = frozenset({"county", "code", "department"})
+
+_CATEGORY_PRIORITY = [
+    Category.EMAIL,
+    # Checksummed/labeled identifiers above PHONE: the broad phone rule
+    # co-fires on SSN/card/routing/account digit runs and must lose
+    # equal-length merges to them.
+    Category.SSN,
+    Category.CREDIT_CARD,
+    Category.BANK,
+    Category.CRYPTO,
+    Category.IP,
+    Category.URL,
+    Category.ID,
+    Category.GOV_ID,
+    Category.PHONE,
+    Category.AMOUNT,
+    Category.DATE,
+    Category.DATE_OPERATIVE,
+    # JURISDICTION above PERSON/ORG: a structure jurisdiction hit ("courts of
+    # Tokyo District Court") beats NER's org label for the same span.
+    Category.JURISDICTION,
+    Category.PERSON,
+    Category.ORG,
+    Category.ADDRESS,
+    Category.OTHER,
+]
+
+
+def merge_spans(spans: list[TextSpan]) -> list[TextSpan]:
+    """Absorb contained spans into their containers; keep partial overlaps.
+
+    Longest-first, then start-ordered kept list with bisect so containment
+    checks are O(log n + k) instead of rescanning all kept each time.
+    """
+    if len(spans) <= 1:
+        return list(spans)
+    ordered = sorted(
+        spans,
+        key=lambda s: (-(s.end - s.start), _CATEGORY_PRIORITY.index(s.category), s.start),
+    )
+    kept: list[TextSpan] = []
+    kept_starts: list[int] = []  # parallel to kept, ascending
+    for span in ordered:
+        # Only intervals that start at or before span.start can contain it.
+        hi = bisect.bisect_right(kept_starts, span.start)
+        container_i = None
+        best_key = None  # prefer longest / same order as longest-first insert
+        for i in range(hi):
+            k = kept[i]
+            if k.end < span.end:
+                continue
+            key = (
+                k.end - k.start,
+                -_CATEGORY_PRIORITY.index(k.category),
+                -k.start,
+            )
+            if best_key is None or key > best_key:
+                best_key = key
+                container_i = i
+        if container_i is not None:
+            container = kept[container_i]
+            if (container.category != span.category
+                    and not (span.category is Category.OTHER
+                             and _TRUSTED_SOURCES.intersection(span.sources))):
+                # Explicit name context beats a conflicting model type, not identifier priorities.
+                if (container.start == span.start and container.end == span.end
+                        and {container.category, span.category} == {Category.PERSON, Category.ORG}
+                        and _TRUSTED_SOURCES.intersection(span.sources)
+                        and not _TRUSTED_SOURCES.intersection(container.sources)):
+                    kept[container_i] = span
+                continue
+            merged_sources = list(dict.fromkeys(container.sources + span.sources))
+            if merged_sources != container.sources or span.confidence > container.confidence:
+                kept[container_i] = container.model_copy(
+                    update={
+                        "sources": merged_sources,
+                        "confidence": max(container.confidence, span.confidence),
+                    }
+                )
+            continue
+        insert_at = bisect.bisect_left(kept_starts, span.start)
+        kept_starts.insert(insert_at, span.start)
+        kept.insert(insert_at, span)
+    return kept  # already start-ordered
+
+
+def _covered(spans: list[TextSpan], start: int, end: int) -> bool:
+    return any(s.start <= start and s.end >= end for s in spans)
+
+
+def propagate(text: str, spans: list[TextSpan], *, validated_people: set[str] | None = None) -> list[TextSpan]:
+    from redactor.detection.korean import is_korean_entity_candidate
+    from redactor.detection.precision import looks_distinctive, person_name_in_context
+    from redactor.detection.watchlist import find_term_occurrences
+
+    # Context/deliberate sources are trustworthy even for common-word surfaces
+    # (a structure-defined party alias "Acme", a watchlist/search term); a
+    # free-text seed must look distinctive to propagate.
+    _trusted = {Source.STRUCTURE, Source.WATCHLIST, Source.SEARCH}
+
+    out: list[TextSpan] = []
+    surfaces: dict[tuple[str, Category], None] = {}
+    for s in spans:
+        if s.category not in (Category.PERSON, Category.ORG):
+            continue
+        trusted = bool(_trusted.intersection(s.sources))
+        validated = s.category is Category.PERSON and s.text in (validated_people or ())
+        # Trusted seeds are deliberate (a structure-defined alias, a watchlist
+        # term) and must be redacted at every occurrence — including short
+        # abbreviations like a defined party "(\"KLP\")" that the len>=4 noise
+        # gate would otherwise leave behind. Free-text seeds keep the higher bar.
+        korean_name = (s.category is Category.PERSON and re.fullmatch(r"[가-힣]{3}", s.text)
+                       and (validated or is_korean_entity_candidate(s.text, Category.PERSON)))
+        if len(s.text) < (3 if trusted or korean_name else 4):
+            continue
+        # A dictionary phrase is not a party just because NER said so twice.
+        # "Northwind Institute" still propagates: the coined token is distinctive,
+        # which is what covers a later occurrence inside Korean grammar.
+        if (looks_distinctive(s.text) or trusted or validated or
+                (s.category is Category.PERSON and person_name_in_context(text, s.start, s.end))):
+            surfaces.setdefault((s.text, s.category), None)
+
+    for (surface, category), _ in surfaces.items():
+        for start, end in find_term_occurrences(text, surface):
+            if not _covered(spans, start, end) and not _covered(out, start, end):
+                out.append(
+                    TextSpan(
+                        start=start,
+                        end=end,
+                        text=text[start:end],
+                        category=category,
+                        confidence=0.7,
+                        sources=[Source.PROPAGATION],
+                    )
+                )
+        # Surname-only propagation: "Vance" after "Theodore Vance" is confirmed.
+        if category is Category.PERSON:
+            tokens = surface.split()
+            if len(tokens) < 2:
+                continue
+            surname = tokens[-1].strip(".,")
+            if len(surname) < 4 or surname.lower() in _NAME_STOPWORDS:
+                continue
+            if any(t.strip(".,'").lower() in _GEO_CLAUSE_TOKENS for t in tokens):
+                continue
+            # Defined-term last tokens ("Amount", "Shares") are not surnames.
+            # A real name has a given-name token ("Theodore Vance").
+            if not any(t.strip(".,").lower() in _GIVEN_NAMES for t in tokens):
+                continue
+            particles = "에게서|으로|에게|에서|은|는|이|가|을|를|의|과|와|로|에"
+            surname_pattern = (
+                rf"(?<!\w){re.escape(surname)}"
+                rf"(?=$|[^\w]|(?:{particles})(?=$|[\s.,;:!?()\[\]{{}}'\"]))"
+            )
+            for m in re.finditer(surname_pattern, text, flags=re.IGNORECASE):
+                matched = text[m.start() : m.end()]
+                if not matched[:1].isupper():
+                    continue
+                if not _covered(spans, m.start(), m.end()) and not _covered(
+                    out, m.start(), m.end()
+                ):
+                    out.append(
+                        TextSpan(
+                            start=m.start(),
+                            end=m.end(),
+                            text=text[m.start() : m.end()],
+                            category=Category.PERSON,
+                            confidence=0.65,
+                            sources=[Source.PROPAGATION],
+                        )
+                    )
+    return out
+
+
+_TRUSTED_SOURCES = frozenset({Source.STRUCTURE, Source.WATCHLIST, Source.SEARCH})
+
+
+def calibrate_confidence(spans: list[TextSpan]) -> list[TextSpan]:
+    """Cross-layer voting: ≥2 distinct sources agreeing boosts confidence to
+    at least 0.9 (agreement is strong evidence). Single-source spans keep
+    their layer's confidence — low values route them to human review via
+    sensitivity."""
+    out: list[TextSpan] = []
+    for s in spans:
+        if len(set(s.sources)) >= 2 and s.confidence < 0.9:
+            out.append(s.model_copy(update={"confidence": 0.9}))
+        else:
+            out.append(s)
+    return out
+
+
+def _d9_label_key(text: str) -> str:
+    """Whitespace-folded lowercase key so a wrapped NER span matches the label."""
+    key = " ".join(text.split()).lower()
+    return re.sub(r"(?<=[가-힣]) (?=[가-힣])", "", key)
+
+
+def suppress_d9_defined_labels(
+    spans: list[TextSpan], labels: frozenset[str], *, text: str = ""
+) -> list[TextSpan]:
+    """Drop spans whose text is a defined-term label (D9 policy)."""
+    if not labels:
+        return spans
+    from redactor.detection.watchlist import watchlist_spans
+
+    keys = {_d9_label_key(label) for label in labels}
+    verified_names = {(_d9_label_key(span.text), span.category) for span in spans
+                      if _TRUSTED_SOURCES.intersection(span.sources)}
+    label_ranges = []
+    if text:
+        label_terms = set()
+        for label in labels:
+            variants = {label, label + "s", label[:-1] if label.casefold().endswith("s") else label}
+            label_terms.update(variants)
+        label_ranges = [(hit.start, hit.end) for hit in watchlist_spans(text, sorted(label_terms))]
+    kept: list[TextSpan] = []
+    for span in spans:
+        if span.category not in {Category.PERSON, Category.ORG, Category.OTHER}:
+            kept.append(span)
+            continue
+        if (_TRUSTED_SOURCES.intersection(span.sources)
+                or (Source.PROPAGATION in span.sources
+                    and (_d9_label_key(span.text), span.category) in verified_names)):
+            kept.append(span)
+            continue
+        # A legal-form org or a given-name person is a named party even when
+        # the same words appear in a definitions section. Suffix-only aliases
+        # ("Company") and jargon without a legal form ("Benchmark") stay
+        # suppressible.
+        if (
+            span.category is Category.ORG
+            and not _is_det_alias(span.text, 0, len(span.text))
+            and not _suffix_only_party(span.text)
+            and _ORG_SUFFIX_RE.search(span.text.strip().rstrip(",."))
+            and _org_stem_is_distinctive(span.text)
+        ):
+            kept.append(span)
+            continue
+        if span.category is Category.PERSON:
+            tokens = [t.strip(".,'") for t in span.text.split() if t.strip(".,'")]
+            if any(t.lower() in _GIVEN_NAMES for t in tokens):
+                kept.append(span)
+                continue
+        key = _d9_label_key(span.text)
+        if key in keys or (key.endswith("s") and key[:-1] in keys) or (key + "s") in keys:
+            continue
+        if (span.category in {Category.PERSON, Category.ORG, Category.OTHER}
+                and any(start <= span.start and span.end <= end for start, end in label_ranges)):
+            continue
+        kept.append(span)
+    return kept
+
+
+class HybridDetector:
+    """Union of detection layers + merge + propagation."""
+
+    def __init__(self, detectors: list[Detector]):
+        self.detectors = detectors
+        self.configuration: dict = {}
+        self.skipped_detectors: list[str] = []
+
+    def profile_info(self) -> dict:
+        profile = deepcopy(self.configuration)
+        profile["registered_detectors"] = [d.name for d in self.detectors]
+        profile["skipped_optional_detectors"] = sorted(set(self.skipped_detectors + [
+            d.name for d in self.detectors if getattr(d, "_load_failed", False)
+        ]))
+        for detector in self.detectors:
+            if detector.name == "gliner":
+                profile["gliner"] = detector.profile_info()
+        return profile
+
+    def detect(self, text: str) -> list[TextSpan]:
+        from redactor.detection.unicode_fold import fold_for_detection, remap_spans
+
+        folded, offset_map = fold_for_detection(text)
+        labels = collect_defined_term_labels(folded)
+        spans: list[TextSpan] = []
+        validated_people: set[str] = set()
+        for detector in self.detectors:
+            found = detector.detect(folded)
+            spans.extend(found)
+            if getattr(detector, "name", None) == "gliner" and getattr(detector, "profile", None) == "entities":
+                validated_people.update(s.text for s in found if s.category is Category.PERSON)
+        # A separate person hit plus a layout delimiter proves a glued company boundary.
+        companies = [s for s in spans if s.category is Category.ORG and _trailing_org_name(s.text)]
+        from redactor.detection.precision import looks_distinctive
+
+        for i, s in enumerate(spans):
+            if s.category is Category.PERSON:
+                for company in companies:
+                    if (s.start < company.start < s.end
+                            and re.search(r"\n[ \t]*$", folded[s.start:company.start])):
+                        end = s.start + len(folded[s.start:company.start].rstrip())
+                        spans[i] = s.model_copy(update={"end": end, "text": folded[s.start:end]})
+                        break
+        people = [s for s in spans if s.category is Category.PERSON]
+        for i, s in enumerate(spans):
+            if s.category is not Category.ORG:
+                continue
+            for person in people:
+                if not s.start <= person.start < person.end <= s.end:
+                    continue
+                before = folded[s.start:person.start]
+                after = folded[person.end:s.end]
+                if re.search(r"(?:\n| [—–-])[ \t]*$", before):
+                    company = before.rstrip(" \t\r\n—–-")
+                    if _trailing_org_name(company):
+                        spans[i] = s.model_copy(update={"end": s.start + len(company), "text": company})
+                        break
+                    known = next((c for c in companies if c.start < s.start and c.end == s.start + len(company)), None)
+                    if known is not None:
+                        spans[i] = s.model_copy(update={"start": known.start, "end": known.end, "text": known.text})
+                        break
+                if person.start == s.start and re.match(r"[ \t]*\n", after):
+                    ns, ne = _shrink_person(folded, s.start, s.end)
+                    if (ns, ne) == (person.start, person.end) and ne < s.end:
+                        spans[i] = s.model_copy(update={"start": ns, "end": ne, "text": person.text})
+                        break
+                    company = after.lstrip()
+                    # Preserve wrapped eponym firms such as Name\nConsulting Services LLC.
+                    if _trailing_org_name(company) and looks_distinctive(company.rsplit(None, 1)[0]):
+                        start = s.end - len(company)
+                        spans[i] = s.model_copy(update={"start": start, "text": company})
+                        break
+        # NER (unlike the regex path) does not drop trailing form/role labels a
+        # cross-line grab swallowed ("Soren Mikkelsen\nName",
+        # "Beatrice Mwangi\nPrincipal"). Shrink every PERSON span before merge so
+        # those labels never become seeds — and never propagate as standalone
+        # persons. Idempotent on already-shrunk regex spans. Same idea for ORG
+        # spans that swallowed a signature role ("General Counsel\nAcme LLC").
+        from redactor.detection.korean import is_generic_korean_person_reference
+
+        shrunk: list[TextSpan] = []
+        for s in spans:
+            if s.category in (Category.PERSON, Category.ORG):
+                from redactor.detection.korean import trim_korean_entity
+
+                ns, ne = trim_korean_entity(folded, s.start, s.end, s.category)
+                if (ns, ne) != (s.start, s.end) and ns < ne:
+                    s = s.model_copy(
+                        update={"start": ns, "end": ne, "text": folded[ns:ne]}
+                    )
+            if s.category is Category.PERSON:
+                ns, ne = _shrink_person(folded, s.start, s.end)
+                if ns >= ne:
+                    continue
+                if (ns, ne) != (s.start, s.end) and ns < ne:
+                    s = s.model_copy(
+                        update={"start": ns, "end": ne, "text": folded[ns:ne]}
+                    )
+                from redactor.detection.korean import person_span_cuts_hangul_token
+
+                if person_span_cuts_hangul_token(folded, s.start, s.end, s.text):
+                    continue
+                # A "person" ending in a corporate suffix is an org NER
+                # mislabeled ("Meridian Fastening Solutions LLC" -> PERSON) —
+                # the suffix is the stronger signal, whichever layer fired.
+                if _ORG_SUFFIX_RE.search(s.text):
+                    s = s.model_copy(update={"category": Category.ORG})
+            if s.category is Category.ORG:
+                explicit = {Source.WATCHLIST, Source.SEARCH, Source.MANUAL}.intersection(s.sources)
+                ns, ne = _shrink_org(folded, s.start, s.end, trim_template_cell=not explicit)
+                changed = (ns, ne) != (s.start, s.end)
+                if changed and ns >= ne:
+                    continue
+                if changed:
+                    s = s.model_copy(
+                        update={"start": ns, "end": ne, "text": folded[ns:ne]}
+                    )
+                trusted = bool(_TRUSTED_SOURCES.intersection(s.sources))
+                # Heading cleanup must not leave a determiner+suffix seed, a
+                # suffix-only token NER shaved down to, or a blank-line blob.
+                if not trusted and (
+                    _is_det_alias(folded, s.start, s.end)
+                    or _suffix_only_party(s.text)
+                    or _ORG_BLANK_LINE_RE.search(s.text)
+                    or (changed and not _org_stem_is_distinctive(s.text))
+                ):
+                    continue
+            shrunk.append(s)
+        named_people = {"".join(s.text.split()) for s in shrunk if s.category is Category.PERSON
+                        and not is_generic_korean_person_reference(folded, s.start, s.end)}
+        shrunk = [s for s in shrunk if s.category is not Category.PERSON
+                  or not is_generic_korean_person_reference(folded, s.start, s.end)
+                  or "".join(s.text.split()) in named_people
+                  or {Source.WATCHLIST, Source.SEARCH, Source.MANUAL}.intersection(s.sources)]
+        merged = merge_spans(shrunk)
+        merged = suppress_d9_defined_labels(merged, labels, text=folded)
+        merged.extend(propagate(folded, merged, validated_people=validated_people))
+        merged = suppress_d9_defined_labels(merged, labels, text=folded)
+        merged = merge_spans(merged)
+        merged = calibrate_confidence(merged)
+        from redactor.detection.entities import enrich_entities
+        from redactor.detection.sensitivity import apply_combined_risk
+
+        enriched = enrich_entities(folded, assign_sensitivity(merged))
+        return remap_spans(apply_combined_risk(enriched), offset_map, text)
+
+
+def build_engine(mode: str = "deterministic", settings=None) -> HybridDetector:
+    """mode: 'regex' (patterns+structure) | 'deterministic' (+NER, the default
+    "Detect") | 'enhanced' (+optional local PII/zero-shot NER, "Deep Scan")."""
+    from redactor.config import get_settings
+    from redactor.detection.korean import KoreanDetector
+    from redactor.detection.patterns import PatternDetector
+    from redactor.detection.structure import StructureDetector
+
+    settings = settings or get_settings()
+    skipped: list[str] = []
+    detectors: list[Detector] = [PatternDetector(), StructureDetector()]
+    if mode in ("deterministic", "enhanced"):
+        detectors.append(KoreanDetector())
+        from redactor.detection.ner import NerDetector
+
+        detectors.append(NerDetector(settings.spacy_model))
+        try:
+            import spacy.util
+            from redactor.detection.korean_ner import KoreanNerDetector
+
+            # Register without loading weights; Hangul text triggers the load.
+            if not spacy.util.is_package(settings.korean_spacy_model):
+                raise OSError(f"model {settings.korean_spacy_model!r} not installed")
+            detectors.append(KoreanNerDetector(settings.korean_spacy_model))
+        except Exception:
+            skipped.append("korean_ner")
+            logging.getLogger(__name__).info(
+                "Korean NER model %r unavailable; deterministic Korean rules remain active",
+                settings.korean_spacy_model,
+            )
+        # Supplementary non-English NER (B-010). Optional, like tesseract:
+        # if the model is not installed, skip it and stay English-only.
+        if settings.multilingual_ner:
+            try:
+                import spacy.util
+                from redactor.detection.multilingual import MultilingualNerDetector
+
+                # Register without loading; ASCII-only EN never loads XX.
+                if not spacy.util.is_package(settings.multilingual_model):
+                    raise OSError(f"model {settings.multilingual_model!r} not installed")
+                detectors.append(MultilingualNerDetector(settings.multilingual_model))
+            except Exception:  # model not installed / load failure -> graceful
+                skipped.append("multilingual_ner")
+                logging.getLogger(__name__).info(
+                    "multilingual NER model %r unavailable; non-English name "
+                    "detection disabled (install: python -m spacy download %s)",
+                    settings.multilingual_model,
+                    settings.multilingual_model,
+                )
+    if mode == "enhanced":
+        log = logging.getLogger(__name__)
+        if settings.presidio_enabled:
+            try:
+                from redactor.detection.presidio import PresidioDetector
+
+                detectors.append(
+                    PresidioDetector(
+                        settings.presidio_language,
+                        settings.presidio_score_threshold,
+                        settings.spacy_model,
+                    )
+                )
+            except Exception:
+                skipped.append("presidio")
+                log.info("Presidio unavailable; skipping optional Deep Scan detector")
+        if settings.gliner_enabled:
+            try:
+                from redactor.detection.gliner import GlinerDetector
+
+                detectors.append(
+                    GlinerDetector(settings.gliner_model, settings.gliner_score_threshold,
+                                   profile=settings.gliner_profile)
+                )
+            except Exception:
+                if settings.gliner_profile == "entities":
+                    raise
+                skipped.append("gliner")
+                log.info("GLiNER unavailable; skipping optional Deep Scan detector")
+    engine = HybridDetector(detectors)
+    engine.skipped_detectors = skipped
+    # Construction-time settings belong to this cached engine, not a later export.
+    engine.configuration = {"configured_models": {
+        "ner": settings.spacy_model, "korean_ner": settings.korean_spacy_model,
+        "multilingual_ner": settings.multilingual_model,
+    }}
+    return engine

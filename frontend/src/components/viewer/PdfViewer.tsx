@@ -1,0 +1,115 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import * as pdfjsLib from 'pdfjs-dist'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { api } from '../../api/client'
+import { indexProposalsByPage, useStore } from '../../state/store'
+import { PageView } from './PageView'
+
+const EMPTY_PAGE_PROPOSALS: import('../../types').Proposal[] = []
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
+
+const PAGE_GAP = 16
+
+export function PdfViewer() {
+  const docId = useStore((s) => s.docId)
+  const meta = useStore((s) => s.meta)
+  const scrollTarget = useStore((s) => s.scrollTarget)
+  const proposals = useStore((s) => s.proposals)
+  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
+  const [zoom, setZoom] = useState(1.0)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [containerWidth, setContainerWidth] = useState(800)
+
+  useEffect(() => {
+    if (!docId) return
+    let cancelled = false
+    const task = pdfjsLib.getDocument({ url: api.fileUrl(docId) })
+    task.promise.then((doc) => {
+      if (!cancelled) setPdf(doc)
+      else doc.loadingTask.destroy()
+    })
+    return () => {
+      cancelled = true
+      task.destroy()
+    }
+  }, [docId])
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => setContainerWidth(el.clientWidth))
+    observer.observe(el)
+    setContainerWidth(el.clientWidth)
+    return () => observer.disconnect()
+  }, [])
+
+  // Fit-width scale for the widest page (with side breathing room), then user zoom.
+  const scale = useMemo(() => {
+    if (!meta) return 1
+    const maxPtWidth = Math.max(...meta.page_sizes.map(([w]) => w))
+    // Breathing room each side so the page isn't cramped against the column edges.
+    const SIDE_INSET = 96
+    return ((containerWidth - SIDE_INSET) / maxPtWidth) * zoom
+  }, [meta, containerWidth, zoom])
+
+  // Build once per proposals change so each page is O(1) lookup, not O(proposals).
+  const proposalsByPage = useMemo(() => indexProposalsByPage(proposals), [proposals])
+
+  // Scroll to a proposal box, or to the top of a bare page target (WarningsBar
+  // "Go to p.N" on unscanned pages with zero proposals).
+  useEffect(() => {
+    if (!scrollTarget || !meta || !containerRef.current) return
+    let page: number | undefined
+    let y0 = 0
+    if (scrollTarget.proposalId) {
+      const proposal = proposals.find((p) => p.id === scrollTarget.proposalId)
+      const box = proposal?.boxes[0]
+      if (box) {
+        page = box.page
+        y0 = box.y0
+      }
+    }
+    if (page == null && typeof scrollTarget.page === 'number') {
+      page = scrollTarget.page
+      y0 = 0
+    }
+    if (page == null || page < 0 || page >= meta.page_sizes.length) return
+    let offset = 0
+    for (let i = 0; i < page; i++) {
+      offset += meta.page_sizes[i][1] * scale + PAGE_GAP
+    }
+    offset += y0 * scale
+    containerRef.current.scrollTo({ top: Math.max(0, offset - 160), behavior: 'smooth' })
+    // proposals deliberately omitted: re-firing on status change would yank scroll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollTarget, meta, scale])
+
+  if (!meta) return null
+
+  return (
+    <div className="viewer-pane">
+      <div className="viewer-toolbar">
+        <h2>Original document</h2>
+        <button onClick={() => setZoom((z) => Math.max(0.4, z - 0.15))} title="Zoom out" aria-label="Zoom out original document">−</button>
+        <span className="zoom-label">{Math.round(zoom * 100)}%</span>
+        <button onClick={() => setZoom((z) => Math.min(3, z + 0.15))} title="Zoom in" aria-label="Zoom in original document">+</button>
+        <button onClick={() => setZoom(1)} title="Fit width">Fit</button>
+      </div>
+      <div className="viewer-scroll" ref={containerRef}>
+        {meta.page_sizes.map(([w, h], pageNo) => (
+          <PageView
+            key={pageNo}
+            pdf={pdf}
+            pageNo={pageNo}
+            widthPx={w * scale}
+            heightPx={h * scale}
+            scale={scale}
+            pageProposals={proposalsByPage.get(pageNo) ?? EMPTY_PAGE_PROPOSALS}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}

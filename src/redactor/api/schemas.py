@@ -1,0 +1,121 @@
+"""API request/response models.
+
+COORDINATE CONTRACT (pinned): every rectangle crossing this API is in PDF
+points with the origin at the TOP-LEFT of the page and y growing DOWNWARD —
+the PyMuPDF convention. The frontend converts to/from canvas pixels with
+PDF.js viewport transforms (see frontend/src/api/client.ts).
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from redactor.models import DocumentMeta, Proposal, ProposalStatus, RedactionBox
+from redactor.session.store import DetectionState
+
+
+class DocumentResponse(BaseModel):
+    meta: DocumentMeta
+    detection: DetectionState
+    proposal_count: int
+    exported: bool
+
+
+class DetectRequest(BaseModel):
+    # Counsel-facing level (preferred). Default standard = high precision.
+    level: str | None = None  # "standard" | "thorough"
+    # Deprecated: deep=True → thorough, deep=False → standard.
+    deep: bool | None = None
+
+
+class JobStatus(BaseModel):
+    doc_id: str
+    status: str  # idle | running | done | error
+    # Deprecated: detection is indeterminate (no real chunk progress). Always 0.
+    # Kept for API compatibility with older frontends.
+    done_chunks: int = 0
+    total_chunks: int = 0
+    warnings: list[str] = Field(default_factory=list)
+    error: str | None = None
+    proposal_count: int = 0
+
+
+class ProposalPatch(BaseModel):
+    status: ProposalStatus | None = None
+    boxes: list[RedactionBox] | None = None  # replace boxes (manual adjustment)
+    # Replace-mode override for this entity; empty string clears back to the
+    # vault default. None = leave unchanged.
+    replacement: str | None = None
+
+
+class ProposalBulkPatch(BaseModel):
+    """Set the same status on many proposals in one request."""
+
+    ids: list[str]
+    status: ProposalStatus
+
+
+class BoxCreate(BaseModel):
+    page: int
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+class ProposalList(BaseModel):
+    proposals: list[Proposal]
+
+
+class ExportRequest(BaseModel):
+    acknowledge_scanned: bool = False
+    require_all_reviewed: bool = False
+    # "box" (black boxes) | "label" (alias labels on boxes) | "replace"
+    # (pseudonyms as real extractable text + legend.json)
+    mode: str = "box"
+    alias_labels: bool = False  # deprecated alias for mode="label"
+
+    def effective_mode(self) -> str:
+        return "label" if self.alias_labels and self.mode == "box" else self.mode
+
+
+class PreviewRequest(BaseModel):
+    mode: str = "box"
+    alias_labels: bool = False  # deprecated alias for mode="label"
+
+    def effective_mode(self) -> str:
+        return "label" if self.alias_labels and self.mode == "box" else self.mode
+
+
+class SearchMatch(BaseModel):
+    start: int
+    end: int
+    page: int
+    snippet: str
+
+
+class SearchResponse(BaseModel):
+    query: str
+    matches: list[SearchMatch]
+
+
+class RedactTextRequest(BaseModel):
+    text: str
+    replacement: str | None = None  # replace-all: carried by every created proposal
+
+
+class Watchlist(BaseModel):
+    terms: list[str]
+
+
+class ExportResponse(BaseModel):
+    extraction_safe: bool
+    redacted_url: str
+    manifest_url: str
+    receipt_url: str
+    legend_url: str | None = None  # replace mode only; contains originals
+    censored_url: str | None = None  # docx only: the censored, hardened .docx
+
+
+class ConfigResponse(BaseModel):
+    tools: dict[str, bool] = Field(default_factory=dict)

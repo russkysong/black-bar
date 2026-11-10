@@ -1,0 +1,61 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# Node / frontend
+node_modules/
+**/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Rust / desktop
+target/
+**/target/
+desktop/src-tauri/gen/
+
+# macOS
+.DS_Store
+
+# Runtime artifacts
+.redactor-sessions/
+*.log
+
+# Local credentials
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Private QA evidence
+/.blackbar-local/
+/mydocs/local-detector/**/archive-reference.json
+/mydocs/local-detector/blind-review/freeze.json
+/mydocs/local-detector/blind-review/plan.md
+
+# Generated QA snapshots and tool cache
+/mydocs/local-detector/**/source.patch
+/mydocs/local-detector/**/*.before.txt
+/.impeccable/hook.cache.json
+
+# External eval caches (K-PII-Bench etc.) — do not commit raw downloads
+mydocs/external-eval/cache/
+mydocs/external-eval/reports/*.json
+mydocs/external-eval/reports/*.jsonl
+
+# Karpathy-style autoresearch log (untracked on purpose)
+mydocs/autoresearch/results.tsv
+
+# Wrangler CLI cache (created if wrangler runs from this dir)
+.wrangler/

@@ -1,0 +1,505 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  bulkAcceptable,
+  groupProposalsForDisplay,
+  groupByCategory,
+  orderProposalsForReview,
+  reviewCompleteness,
+  reviewCounts,
+  useStore,
+} from '../../state/store'
+import type { DisplayProposal } from '../../state/store'
+import type { Proposal } from '../../types'
+
+function SearchRedact() {
+  const searchAndRedact = useStore((s) => s.searchAndRedact)
+  const setExportMode = useStore((s) => s.setExportMode)
+  const officeDrawAttempt = useStore((s) => s.officeDrawAttempt)
+  const [query, setQuery] = useState('')
+  const [replacement, setReplacement] = useState('')
+  const [result, setResult] = useState<string | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  // A blocked manual-box draw on an Office/web doc lands the user here: focus
+  // the input; changing its key restarts the CSS flash animation.
+  useEffect(() => {
+    if (officeDrawAttempt === 0) return
+    inputRef.current?.focus()
+  }, [officeDrawAttempt])
+
+  const run = async () => {
+    const q = query.trim()
+    if (q.length < 2) return
+    const r = replacement.trim()
+    const n = await searchAndRedact(q, r || undefined)
+    if (n > 0 && r) {
+      // a replacement only takes effect in replace mode — switch so the
+      // user sees what they asked for
+      setExportMode('replace')
+    }
+    setResult(
+      n > 0
+        ? `${r ? 'replacing' : 'redacted'} ${n} occurrence${n === 1 ? '' : 's'}${r ? ` with “${r}”` : ''}`
+        : 'no new occurrences',
+    )
+    setQuery('')
+    setReplacement('')
+  }
+
+  return (
+    <div className="search-redact">
+      <label htmlFor="redact-query">Find and redact</label>
+      <input
+        id="redact-query"
+        key={officeDrawAttempt}
+        ref={inputRef}
+        type="text"
+        className={officeDrawAttempt > 0 ? 'flash' : undefined}
+        placeholder="Redact every occurrence of…"
+        value={query}
+        onChange={(e) => { setQuery(e.target.value); setResult(null) }}
+        onKeyDown={(e) => e.key === 'Enter' && run()}
+      />
+      <input
+        type="text"
+        aria-label="Replacement text (optional)"
+        placeholder="replace with… (optional)"
+        title="Physically change every occurrence into this text on replace-mode export; leave empty for a black box"
+        value={replacement}
+        onChange={(e) => { setReplacement(e.target.value); setResult(null) }}
+        onKeyDown={(e) => e.key === 'Enter' && run()}
+      />
+      <button className="mini" onClick={run} disabled={query.trim().length < 2}>
+        {replacement.trim() ? 'Replace all' : 'Redact all'}
+      </button>
+      {result && <div className="search-result">{result}</div>}
+    </div>
+  )
+}
+
+function ReplacementEditor({ proposal }: { proposal: Proposal }) {
+  const setReplacement = useStore((s) => s.setReplacement)
+  const [draft, setDraft] = useState<string | null>(null)
+  const value = draft ?? proposal.replacement ?? ''
+
+  const commit = async () => {
+    if (draft === null) return
+    await setReplacement(proposal.id, draft)
+    setDraft(null)
+  }
+
+  return (
+    <div className="replacement-editor" onClick={(e) => e.stopPropagation()}>
+      <span className="replacement-arrow" title="Replaced with (replace-mode export)">→</span>
+      <input
+        type="text"
+        aria-label="Replacement for this suggestion"
+        value={value}
+        placeholder="auto pseudonym"
+        title="Override the generated pseudonym for this entity; empty = stable auto-generated fake"
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+      />
+    </div>
+  )
+}
+
+function WatchlistPanel() {
+  const watchlist = useStore((s) => s.watchlist)
+  const loadWatchlist = useStore((s) => s.loadWatchlist)
+  const saveWatchlist = useStore((s) => s.saveWatchlist)
+  const [draft, setDraft] = useState<string | null>(null)
+
+  useEffect(() => {
+    loadWatchlist()
+  }, [loadWatchlist])
+
+  const value = draft ?? watchlist.join('\n')
+  return (
+    <details className="watchlist">
+      <summary>
+        Watchlist <span className="category-count">{watchlist.length}</span>
+      </summary>
+      <p className="muted">
+        Terms flagged in every document on this machine (one per line) — client
+        names, project codenames, matter numbers. Matching is case-insensitive,
+        whole-term (so short words do not hit longer ones), and tolerant of
+        line wraps, tabs, and dash/fullwidth variants.
+      </p>
+      <textarea
+        aria-label="Watchlist terms, one per line"
+        rows={5}
+        value={value}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder={'Acme Holdings LLC\nProject Falcon'}
+      />
+      <button
+        className="mini"
+        disabled={draft === null}
+        onClick={async () => {
+          await saveWatchlist(value.split('\n'))
+          setDraft(null)
+        }}
+      >
+        Save (applies on next Detect)
+      </button>
+    </details>
+  )
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  person: 'People',
+  org: 'Organizations',
+  address: 'Addresses',
+  phone: 'Phone numbers',
+  email: 'Emails',
+  amount: 'Amounts',
+  date: 'Dates',
+  date_operative: 'Dates (operative)',
+  id: 'Identifiers',
+  ssn: 'SSNs / ITINs',
+  credit_card: 'Payment cards',
+  bank: 'Bank accounts',
+  gov_id: 'Government IDs',
+  ip: 'IP addresses',
+  url: 'URLs',
+  crypto: 'Crypto wallets',
+  jurisdiction: 'Jurisdictions',
+  other: 'Other',
+  manual: 'Manual boxes',
+}
+
+// Sensitivity badge: `high` = safe to bulk-accept (checksummed IDs, email,
+// phone); `medium` = normal review; `low` = weak (propagation / single-source
+// heuristic name); `review` = detected but not auto-redacted (date_operative).
+const SENSITIVITY_LABEL: Record<string, string> = {
+  high: 'high',
+  medium: 'medium',
+  low: 'low',
+  review: 'review',
+}
+
+export function ProposalList() {
+  const proposals = useStore((s) => s.proposals)
+  const selectedId = useStore((s) => s.selectedId)
+  const detection = useStore((s) => s.detection)
+  const scrollTo = useStore((s) => s.scrollTo)
+  const setStatusForName = useStore((s) => s.setStatusForName)
+  const setStatusBulk = useStore((s) => s.setStatusBulk)
+  const removeProposal = useStore((s) => s.removeProposal)
+  const addWatchTerm = useStore((s) => s.addWatchTerm)
+
+  const ordered = useMemo(() => orderProposalsForReview(proposals), [proposals])
+  const groups = useMemo(
+    () => new Map(
+      [...groupByCategory(ordered).entries()].map(([category, items]) => [
+        category,
+        groupProposalsForDisplay(items),
+      ]),
+    ),
+    [ordered],
+  )
+  const counts = useMemo(() => reviewCounts(proposals), [proposals])
+  const complete = useMemo(() => reviewCompleteness(proposals), [proposals])
+  const bulkIds = useMemo(() => bulkAcceptable(proposals).map((p) => p.id), [proposals])
+  const highIds = useMemo(
+    () => proposals
+      .filter((p) => p.status === 'proposed' && p.span?.sensitivity === 'high')
+      .map((p) => p.id),
+    [proposals],
+  )
+
+  if (proposals.length === 0) {
+    const status = detection?.status
+    let empty: ReactNode
+    if (status === 'running') {
+      empty = <>Detecting sensitive text…</>
+    } else if (status === 'error') {
+      empty = (
+        <>
+          Detection failed{detection?.error ? `: ${detection.error}` : '.'}
+          <br />
+          Try <strong>Detect</strong> again, or draw boxes / search-redact below.
+        </>
+      )
+    } else if (status === 'done') {
+      empty = (
+        <>
+          No proposals found.
+          <br />
+          Draw boxes on the document, or type a term above to redact every occurrence.
+        </>
+      )
+    } else {
+      empty = (
+        <>
+          Waiting for detection…
+          <br />
+          Detection starts after upload. You can also draw boxes or search-redact.
+        </>
+      )
+    }
+    return (
+      <aside className="sidebar">
+        <SearchRedact />
+        <div className="sidebar-empty" aria-live="polite">{empty}</div>
+        <WatchlistPanel />
+      </aside>
+    )
+  }
+
+  const completePct = Math.round(complete * 100)
+  const reviewDone = counts.pending === 0
+
+  return (
+    <aside className="sidebar">
+      <SearchRedact />
+      <div className="sidebar-summary">
+        <span>{counts.pending} pending</span>
+        <span className={reviewDone ? 'ok' : undefined}>{counts.accepted} accepted</span>
+        <span className="muted">{counts.rejected} rejected</span>
+      </div>
+      <div
+        className={`review-meter${reviewDone ? ' complete' : ''}`}
+        role="progressbar"
+        aria-valuenow={completePct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label="Review completeness"
+        title={`${completePct}% reviewed`}
+      >
+        <div className="review-meter-fill" style={{ width: `${completePct}%` }} />
+        <span className="review-meter-label">
+          {reviewDone ? 'Review complete' : `${completePct}% reviewed`}
+        </span>
+      </div>
+      <div className="sidebar-bulk">
+        <button
+          onClick={() => setStatusBulk(bulkIds, 'accepted')}
+          disabled={bulkIds.length === 0}
+          title="Accept pending proposals with medium or high sensitivity. Low-sensitivity and review-tier proposals need individual review."
+        >
+          Accept {bulkIds.length} medium/high-sensitivity pending
+        </button>
+        <button
+          className="mini"
+          onClick={() => setStatusBulk(highIds, 'accepted')}
+          disabled={highIds.length === 0}
+          title="Accept only high-sensitivity proposals (checksummed IDs, email, phone)"
+        >
+          Accept {highIds.length} high-sensitivity pending
+        </button>
+      </div>
+      <div className="sidebar-groups">
+        {[...groups.entries()].map(([category, items]) => (
+          <CategoryGroup
+            key={category}
+            label={CATEGORY_LABELS[category] ?? category}
+            items={items}
+            selectedId={selectedId}
+            onSelect={scrollTo}
+            onStatus={setStatusForName}
+            onBulk={setStatusBulk}
+            onDelete={removeProposal}
+            onWatch={addWatchTerm}
+          />
+        ))}
+      </div>
+      <WatchlistPanel />
+    </aside>
+  )
+}
+
+const ROW_ESTIMATE_PX = 64
+const VIRTUALIZE_THRESHOLD = 40
+const OVERSCAN = 8
+
+/** Window the proposal rows so long categories stay O(visible), not O(all). */
+function VirtualizedItems({
+  items,
+  renderItem,
+}: {
+  items: DisplayProposal[]
+  renderItem: (item: DisplayProposal, index: number) => ReactNode
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const [range, setRange] = useState({ start: 0, end: VIRTUALIZE_THRESHOLD })
+
+  const updateRange = useCallback(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    // Walk up to the scrolling sidebar.
+    let scrollParent: HTMLElement | null = el.parentElement
+    while (scrollParent && scrollParent !== document.body) {
+      const style = getComputedStyle(scrollParent)
+      if (style.overflowY === 'auto' || style.overflowY === 'scroll') break
+      scrollParent = scrollParent.parentElement
+    }
+    const root = scrollParent ?? el
+    const rootTop = root.getBoundingClientRect().top
+    const viewH = root.clientHeight
+    const elTop = el.getBoundingClientRect().top - rootTop + root.scrollTop
+    const scroll = root.scrollTop
+    const start = Math.max(0, Math.floor((scroll - elTop) / ROW_ESTIMATE_PX) - OVERSCAN)
+    const end = Math.min(
+      items.length,
+      Math.ceil((scroll - elTop + viewH) / ROW_ESTIMATE_PX) + OVERSCAN,
+    )
+    setRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }))
+  }, [items.length])
+
+  useEffect(() => {
+    updateRange()
+    const el = scrollerRef.current
+    let scrollParent: HTMLElement | null = el?.parentElement ?? null
+    while (scrollParent && scrollParent !== document.body) {
+      const style = getComputedStyle(scrollParent)
+      if (style.overflowY === 'auto' || style.overflowY === 'scroll') break
+      scrollParent = scrollParent.parentElement
+    }
+    const root = scrollParent ?? window
+    root.addEventListener('scroll', updateRange, { passive: true })
+    window.addEventListener('resize', updateRange)
+    return () => {
+      root.removeEventListener('scroll', updateRange)
+      window.removeEventListener('resize', updateRange)
+    }
+  }, [updateRange])
+
+  if (items.length <= VIRTUALIZE_THRESHOLD) {
+    return <ul>{items.map((item, i) => renderItem(item, i))}</ul>
+  }
+
+  const start = Math.min(range.start, Math.max(0, items.length - 1))
+  const end = Math.max(start, Math.min(range.end, items.length))
+  const padTop = start * ROW_ESTIMATE_PX
+  const padBottom = Math.max(0, (items.length - end) * ROW_ESTIMATE_PX)
+
+  return (
+    <div ref={scrollerRef} className="virtualized-items">
+      <ul style={{ paddingTop: padTop, paddingBottom: padBottom }}>
+        {items.slice(start, end).map((item, i) => renderItem(item, start + i))}
+      </ul>
+    </div>
+  )
+}
+
+function CategoryGroup({
+  label, items, selectedId, onSelect, onStatus, onBulk, onDelete, onWatch,
+}: {
+  label: string
+  items: DisplayProposal[]
+  selectedId: string | null
+  onSelect: (id: string) => void
+  onStatus: (id: string, status: 'accepted' | 'rejected' | 'proposed') => void
+  onBulk: (ids: string[], status: 'accepted' | 'rejected') => void
+  onDelete: (id: string) => void
+  onWatch: (term: string) => void
+}) {
+  const pending = bulkAcceptable(items.flatMap((item) => item.occurrences))
+  const exportMode = useStore((s) => s.exportMode)
+  return (
+    <details open className="category-group">
+      <summary>
+        <span className="category-name">{label}</span>
+        <span className="category-count">{items.length}</span>
+        {pending.length > 0 && (
+          <button
+            className="mini"
+            onClick={(e) => {
+              e.preventDefault()
+              onBulk(pending.map((p) => p.id), 'accepted')
+            }}
+            title="Accept pending medium/high-sensitivity proposals in this group"
+          >
+            accept {pending.length} occurrence{pending.length === 1 ? '' : 's'}
+          </button>
+        )}
+      </summary>
+      <VirtualizedItems
+        items={items}
+        renderItem={(item) => {
+          const p = item.proposal
+          const label = p.span ? p.span.text : `manual box (page ${p.boxes[0].page + 1})`
+          return (
+          <li
+            key={p.id}
+            role="option"
+            aria-selected={p.id === selectedId}
+            tabIndex={0}
+            aria-keyshortcuts="Enter Space a r Delete"
+            className={`proposal-item status-${p.status}${p.id === selectedId ? ' selected' : ''}`}
+            onClick={() => onSelect(p.id)}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onSelect(p.id)
+              }
+            }}
+          >
+            <div className="proposal-text" title={label}>{label}</div>
+            <div className="proposal-meta">
+              <span>p.{item.pageNumbers.join(', ')}</span>
+              {p.span && <span className="sources">{p.span.sources.join('+')}</span>}
+              {p.span && p.span.confidence < 0.98 && (
+                <span
+                  className={p.span.confidence < 0.8 ? 'confidence weak' : 'confidence'}
+                  title="Detector confidence for this span"
+                >
+                  Confidence {Math.round(p.span.confidence * 100)}%
+                </span>
+              )}
+              {p.span?.sensitivity && p.span.sensitivity !== 'medium' && (
+                <span
+                  className={`sensitivity sensitivity-${p.span.sensitivity}`}
+                  title={
+                    p.span.sensitivity === 'high'
+                      ? 'Sensitivity: high — safe to bulk-accept (not yet redacted)'
+                      : `Sensitivity: ${p.span.sensitivity}`
+                  }
+                >
+                  Sensitivity: {SENSITIVITY_LABEL[p.span.sensitivity] ?? p.span.sensitivity}
+                </span>
+              )}
+            </div>
+            {exportMode === 'replace' && p.status === 'accepted' && p.span && (
+              <ReplacementEditor proposal={p} />
+            )}
+            <div className="proposal-actions" onClick={(e) => e.stopPropagation()}>
+              {p.status !== 'accepted' && (
+                <button
+                  className="accept"
+                  aria-label={`Accept ${label}`}
+                  onClick={() => onStatus(p.id, 'accepted')}
+                >
+                  ✓
+                </button>
+              )}
+              {p.status !== 'rejected' && p.span && (
+                <button
+                  className="reject"
+                  aria-label={`Reject ${label}`}
+                  onClick={() => onStatus(p.id, 'rejected')}
+                >
+                  ✗
+                </button>
+              )}
+              {p.span && (
+                <button className="watch" onClick={() => onWatch(p.span!.text)} title="Add to watchlist" aria-label={`Watchlist ${label}`}>＋</button>
+              )}
+              {!p.span && (
+                <button className="reject" onClick={() => onDelete(p.id)} title="Delete manual box" aria-label="Delete manual box">🗑</button>
+              )}
+              {p.status !== 'proposed' && p.span && (
+                <button className="undo" onClick={() => onStatus(p.id, 'proposed')} title="Reset to pending" aria-label={`Reset ${label}`}>↺</button>
+              )}
+            </div>
+          </li>
+          )
+        }}
+      />
+    </details>
+  )
+}

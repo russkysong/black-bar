@@ -4,7 +4,7 @@
   <meta charset="utf-8">
 <meta name="google-site-verification" content="sLnJFJWsGQRFR6Nopx1Qdkc7K1fflX_CfF9jTATCfhA" />
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Black-Bar: Local Redaction for PDFs, Office Files &amp; Images</title>
+  <title>Black-Bar</title>
   <meta name="description" content="Black-Bar removes sensitive text from PDF, Word, PowerPoint, Excel, HTML, Markdown and image files on your own machine, then checks that it's really gone.">
   <link rel="canonical" href="https://blackbar.pages.dev/">
   <link rel="manifest" href="/manifest.json">
@@ -22,8 +22,8 @@
   <meta name="twitter:image" content="https://blackbar.pages.dev/og.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="landing.css">
-  <script src="walkthrough.js" defer></script>
+  <link rel="stylesheet" href="landing.css?v=20261110-5">
+  <script src="walkthrough.js?v=20261110-4" defer></script>
   <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "98ec71df03534eaeaf5a1f7c012f5cae"}'></script><!-- End Cloudflare Web Analytics -->
 </head>
 <body>
@@ -35,7 +35,6 @@
         Black-Bar
       </a>
       <div class="links">
-        <a href="#walkthrough">Walkthrough</a>
         <a href="https://codeberg.org/russkysong/black-bar">Codeberg</a>
       </div>
     </div>
@@ -43,29 +42,40 @@
 
   <main id="main" class="wrap" tabindex="-1">
     <header class="hero home-hero">
-      <div>
+      <div class="hero-copy">
         <h1>Redact sensitive documents on your computer.</h1>
-        <p class="intro">
-          Black-Bar is a redaction app you run on your own computer. It finds names, addresses, amounts, account numbers and other sensitive details in PDF, Word, PowerPoint, Excel, HTML, Markdown and image files, and you accept or reject each one. It then deletes the text from the file itself and destroys the image pixels under every box, rather than drawing a black rectangle over it. Before any export, independent extractors re-read the result, and if anything you redacted can still be recovered, the export is refused.
-        </p>
-        <div class="actions"><a class="button" href="#start">Run locally</a></div>
+        <div>
+          <p class="intro">
+            Find sensitive details and choose what to redact. Black-Bar permanently removes the text and pixels, then checks the export. Everything stays on your computer.
+          </p>
+          <div class="actions">
+            <a class="button" href="#start">Install Black-Bar</a>
+            <a class="text-action" href="#walkthrough">Try the example</a>
+          </div>
+          <p class="formats">PDF, Word, PowerPoint, Excel, HTML, Markdown, and images.</p>
+        </div>
       </div>
       <figure class="hero-preview">
-        <img src="assets/ui_review_nist_2026.jpg" alt="Black-Bar review workspace with a document, redaction suggestions, and a PDF preview" width="1920" height="1200">
+        <a href="assets/workspace-review-2560.webp" target="_blank" rel="noopener" aria-label="View full workspace image (opens in a new tab)">
+          <span class="workspace-crop">
+            <img src="assets/workspace-review-2560.webp" alt="Black-Bar workspace showing redaction suggestions, a document preview, and export controls" width="2560" height="1600" fetchpriority="high">
+          </span>
+          <span class="image-caption">View full workspace image</span>
+        </a>
       </figure>
     </header>
 
     <section class="walkthrough" id="walkthrough" aria-labelledby="walkthrough-heading">
       <h2 id="walkthrough-heading">See how Black-Bar redacts</h2>
-      <p>Compare a sample contract with the redacted result. Switch styles to see how names, contact details, amounts, and IDs are handled.</p>
+      <p>You choose what to redact. Try it on this sample services agreement.</p>
       <div data-walkthrough></div>
       <noscript><p>Enable JavaScript to try the interactive redaction.</p></noscript>
     </section>
 
     <section class="setup" id="start" aria-labelledby="setup-heading">
-      <h2 id="setup-heading">Run locally</h2>
-      <p>PDF, Word, PowerPoint, Excel, HTML, Markdown, and images.</p>
-      <a href="https://codeberg.org/russkysong/black-bar/src/branch/main/docs/LOCALHOST.md">Open the install guide</a>
+      <h2 id="setup-heading">Install Black-Bar</h2>
+      <p>Set up and run on your computer. macOS and Linux instructions below.</p>
+      <a class="button" href="https://codeberg.org/russkysong/black-bar/src/branch/main/docs/LOCALHOST.md">Open the install guide</a>
       <details>
         <summary>Setup commands · macOS / Linux</summary>
         <p>Requires Git, Python 3.10+, and Node.js 20.19+ (20.x) or 22.12+.</p>

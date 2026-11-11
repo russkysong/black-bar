@@ -11,31 +11,57 @@ venv/
 .mypy_cache/
 .ruff_cache/
 .coverage
+.coverage.*
+htmlcov/
+coverage/
+.tox/
+.nox/
 
 # Node / frontend
 node_modules/
 **/node_modules/
 frontend/dist/
 *.tsbuildinfo
+.vite/
+**/.vite/
 
 # Rust / desktop (desktop packaging is local-only; see below)
 target/
 **/target/
 
-# macOS
+# Editors / OS
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
 
 # Runtime artifacts
 .redactor-sessions/
 *.log
+*.tmp
+*.temp
 
-# Local credentials
+# Local credentials and keys
 .env
 .env.*
 !.env.example
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+credentials.json
+**/credentials.json
+secrets.json
+**/secrets.json
 
 # Local-only workspace (agent notes, planning archive, deferred packaging)
 /mydocs/

@@ -50,11 +50,10 @@ flowchart TB
 | **Engine (Python)** | [`src/redactor/`](../src/redactor/) | Core product: detect → review session → redact → verify |
 | **Review UI** | [`frontend/src/`](../frontend/src/) | React + Vite localhost review app |
 | **Public site** | [`site/`](../site/) | Marketing + walkthrough (Cloudflare Pages) |
-| **Desktop (deferred)** | [`desktop/`](../desktop/) | Tauri packaging; not the current primary path |
 | **Tests** | [`tests/`](../tests/) | pytest corpus / regression |
 | **Docs** | [`docs/`](./), [`CONSTITUTION.md`](../CONSTITUTION.md), [`CONTEXT.md`](../CONTEXT.md) | Product law + task routing |
-| **Planning history** | [`planning/`](../planning/) | Pre-adoption briefs/ADRs (ask-first) |
-| **Agent workspace** | [`mydocs/`](../mydocs/) | Notes, research, autoresearch |
+
+Local-only on this machine (gitignored, not published): `desktop/` (deferred Tauri), `planning/` (pre-adoption archive), `mydocs/` (agent notes / QA dumps).
 
 Routing tip from [`CONTEXT.md`](../CONTEXT.md): detection/OCR → `src/redactor/`; review UI → `frontend/src/`; CLI → `src/redactor/cli.py`.
 

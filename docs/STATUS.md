@@ -14,5 +14,4 @@
 
 Older planning audits (2026-06-02 FINAL, etc.) describe a pre-corpus stub. Prefer this file and the pytest suite for current truth.
 
-See also [`PROVENANCE.md`](PROVENANCE.md) — skeleton and what is original vs open-source deps.
-See also [`planning/README.md`](../planning/README.md) — planning folder is an archive; banners on `03`, `05_LLM`, `13`, and FINAL audit point here.
+See also [`PROVENANCE.md`](PROVENANCE.md) — skeleton and what is original vs open-source deps. Pre-adoption planning notes stay local on this machine when present; they are not published.

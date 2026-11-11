@@ -18,10 +18,9 @@ node_modules/
 frontend/dist/
 *.tsbuildinfo
 
-# Rust / desktop
+# Rust / desktop (desktop packaging is local-only; see below)
 target/
 **/target/
-desktop/src-tauri/gen/
 
 # macOS
 .DS_Store
@@ -38,24 +37,18 @@ desktop/src-tauri/gen/
 .dev.vars.*
 !.dev.vars.example
 
-# Private QA evidence
+# Local-only workspace (agent notes, planning archive, deferred packaging)
+/mydocs/
+/planning/
+/desktop/
+/.agents/
+/.cursor/
+/.hyper-waterfall/
+/.impeccable/
+/program.md
+
+# Private QA evidence (kept for older local trees)
 /.blackbar-local/
-/mydocs/local-detector/**/archive-reference.json
-/mydocs/local-detector/blind-review/freeze.json
-/mydocs/local-detector/blind-review/plan.md
-
-# Generated QA snapshots and tool cache
-/mydocs/local-detector/**/source.patch
-/mydocs/local-detector/**/*.before.txt
-/.impeccable/hook.cache.json
-
-# External eval caches (K-PII-Bench etc.) — do not commit raw downloads
-mydocs/external-eval/cache/
-mydocs/external-eval/reports/*.json
-mydocs/external-eval/reports/*.jsonl
-
-# Karpathy-style autoresearch log (untracked on purpose)
-mydocs/autoresearch/results.tsv
 
 # Wrangler CLI cache (created if wrangler runs from this dir)
 .wrangler/

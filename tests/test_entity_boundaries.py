@@ -28,3 +28,21 @@ def test_korean_road_address_keeps_floor_and_unit():
 def test_korean_road_address_does_not_take_following_prose():
     text = "본점은 대구광역시 수성구 달구벌대로 2450, 행동 강령은 별지로 정한다."
     assert _detect(text, Category.ADDRESS) == ["대구광역시 수성구 달구벌대로 2450"]
+
+
+def test_postal_address_keeps_trailing_country():
+    text = (
+        "매도인의 주소는 410 Alder Street, Suite 12, Portland, OR 97205, USA이다.\n"
+        "보증인의 주소는 Flat 9, 4 Larch Lane, Leeds LS1 4AP, United Kingdom이다.\n"
+        "Ship to 88 Birch Avenue, Denver, CO 80202, United States of America."
+    )
+    assert _detect(text, Category.ADDRESS) == [
+        "410 Alder Street, Suite 12, Portland, OR 97205, USA",
+        "Flat 9, 4 Larch Lane, Leeds LS1 4AP, United Kingdom",
+        "88 Birch Avenue, Denver, CO 80202, United States of America",
+    ]
+
+
+def test_postal_address_country_needs_the_comma_continuation():
+    text = "Mail it to 88 Birch Avenue, Denver, CO 80202. USA counsel will reply."
+    assert _detect(text, Category.ADDRESS) == ["88 Birch Avenue, Denver, CO 80202"]

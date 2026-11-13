@@ -79,8 +79,13 @@ _STREET_LINE = (
 )
 _PO_BOX = rf"P\.?O\.?{_WS}*Box{_WS}+\d+"
 _CITY_TAIL = rf"(?:,{_WS}*(?:{_UNIT}|[A-Z][A-Za-z.-]*(?:{_WS}+[A-Z][A-Za-z.-]*){{0,3}}))*"
-_ZIP = rf"(?:{_WS}+\d{{5}}(?:-\d{{4}})?)?"
-_ADDRESS = rf"(?:{_UNIT},{_WS}*)?(?:{_STREET_LINE}|{_PO_BOX}){_CITY_TAIL}{_ZIP}"
+# A country closes the address only as a comma continuation of a postal code.
+_US_COUNTRY = rf"(?:,{_WS}*(?:USA|U\.S\.A\.|United{_WS}+States(?:{_WS}+of{_WS}+America)?)(?![A-Za-z]))"
+_UK_COUNTRY = rf"(?:,{_WS}*(?:United{_WS}+Kingdom|UK|England|Scotland|Wales)(?![A-Za-z]))"
+_ADDRESS = (
+    rf"(?:{_UNIT},{_WS}*)?(?:{_STREET_LINE}|{_PO_BOX}){_CITY_TAIL}"
+    rf"(?:{_WS}+\d{{5}}(?:-\d{{4}})?{_US_COUNTRY}?)?"
+)
 
 # Romanized Korean road addresses need a country anchor, not an English street type.
 _KR_POSTAL_SEP = r"(?:,[ \t]*(?:\r?\n[ \t]*)?|[ \t]*\r?\n[ \t]*)"
@@ -252,7 +257,7 @@ _RULES: list[_Rule] = [
     _rule("identifiers.address", rf"\b({_ADDRESS})", Category.ADDRESS),
     _rule("identifiers.address-kr-romanized", rf"(?<![\w-])({_KR_ROMANIZED_ADDRESS})\b", Category.ADDRESS),
     _rule("identifiers.address-uk",
-          rf"\b({_INTL_SEG}(?:,{_WS}*{_INTL_SEG}){{0,3}},?{_WS}+{_UK_POSTCODE})\b",
+          rf"\b({_INTL_SEG}(?:,{_WS}*{_INTL_SEG}){{0,3}},?{_WS}+{_UK_POSTCODE}\b{_UK_COUNTRY}?)",
           Category.ADDRESS, confidence=0.9),
     _rule("identifiers.address-de",
           rf"\b([A-Z][A-Za-zäöüÄÖÜß.-]+{_WS}+\d{{1,4}}[a-z]?,{_WS}*\d{{5}}{_WS}+[A-Z][A-Za-zäöüÄÖÜß-]+)\b",

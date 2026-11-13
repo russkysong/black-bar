@@ -26,6 +26,7 @@ from redactor.detection.patterns import (
     _ORG_BLANK_LINE_RE,
     _is_det_alias,
     _org_stem_is_distinctive,
+    _PARTY_FIELD_ORG_RE,
     _shrink_org,
     _shrink_person,
     _trailing_org_name,
@@ -375,6 +376,7 @@ class HybridDetector:
         # spans that swallowed a signature role ("General Counsel\nAcme LLC").
         from redactor.detection.korean import is_generic_korean_person_reference
 
+        field_orgs = {m.group(1) for m in _PARTY_FIELD_ORG_RE.finditer(folded)}
         shrunk: list[TextSpan] = []
         for s in spans:
             if s.category in (Category.PERSON, Category.ORG):
@@ -401,6 +403,10 @@ class HybridDetector:
                 # mislabeled ("Meridian Fastening Solutions LLC" -> PERSON) —
                 # the suffix is the stronger signal, whichever layer fired.
                 if _ORG_SUFFIX_RE.search(s.text):
+                    s = s.model_copy(update={"category": Category.ORG})
+                # A one-word value of a party field ("Vendor: Thornwick") names
+                # the business, as does every other mention of that word.
+                elif s.text in field_orgs:
                     s = s.model_copy(update={"category": Category.ORG})
             if s.category is Category.ORG:
                 explicit = {Source.WATCHLIST, Source.SEARCH, Source.MANUAL}.intersection(s.sources)

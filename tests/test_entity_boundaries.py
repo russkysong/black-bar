@@ -134,3 +134,19 @@ def test_attention_line_naming_a_unit_is_not_a_person():
         "Attention: Dana Whitlock\n"
     )
     assert _detect(text, Category.PERSON) == ["Dana Whitlock"]
+
+
+def test_party_field_value_is_an_organization_bounded_by_its_line():
+    text = (
+        "Supplier: Thornwick\n"
+        "Purchaser: Heron Vale Group\n"
+        "Invoices sent by Thornwick are final.\n"
+        "Tenant: Dana Whitlock\n"
+    )
+    assert _detect(text, Category.ORG) == ["Thornwick", "Heron Vale Group", "Thornwick"]
+    assert _detect(text, Category.PERSON) == ["Dana Whitlock"]
+
+
+def test_wrapped_organization_name_stays_whole():
+    text = "The carrier is Transcontinental Maritime\nLogistics Corporation, a Delaware company."
+    assert _detect(text, Category.ORG) == ["Transcontinental Maritime\nLogistics Corporation"]

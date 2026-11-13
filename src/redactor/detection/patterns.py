@@ -542,6 +542,13 @@ _ORG_PARTY_ROLE_RE = re.compile(
 _KO_CORPORATE_FORMS = frozenset({"주식회사", "유한회사", "유한책임회사", "합명회사", "합자회사"})
 
 
+# "Vendor: Thornwick" — a one-word value that is a party field's whole line.
+_PARTY_FIELD_ORG_RE = re.compile(
+    r"(?im)^[ \t]*(?:vendor|customer|supplier|purchaser|licensor|licensee|"
+    r"lender|borrower|contractor|client)[ \t]*:[ \t]*([A-Z][A-Za-z0-9&'-]+)[ \t]*$"
+)
+
+
 def _token_is_org_suffix(token: str) -> bool:
     key = token.rstrip(".,").lower().replace(".", "")
     return key in _ORG_SUFFIX_WORDS or key in _ORG_WEAK_SUFFIX_WORDS or key in _KO_CORPORATE_FORMS
@@ -598,6 +605,15 @@ def _shrink_org(text: str, start: int, end: int, *, trim_template_cell: bool = T
     if m:
         start = start + m.end()
         span = text[start:end]
+    # A name that already closed on its legal form ends at that line; the next
+    # line is new text ("Heron Vale Group\nInvoices"). A name still open at the
+    # break ("Maritime\nLogistics Corporation") is a wrapped line and stays.
+    if span.count("\n") == 1:
+        head, tail = (part.split() for part in span.split("\n"))
+        if (head and tail and _token_is_org_suffix(head[-1])
+                and not _token_is_org_suffix(tail[-1])):
+            end = start + len(span.split("\n")[0].rstrip())
+            span = text[start:end]
     role = _ORG_PARTY_ROLE_RE.match(span)
     if role:
         from redactor.detection.precision import looks_distinctive

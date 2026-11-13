@@ -116,3 +116,12 @@ def test_korean_role_label_followed_by_prose_is_not_a_person():
 def test_korean_role_field_label_is_not_a_chat_speaker():
     text = "납품 확인\n인도자: 마서준\n인수자: 어진솔\n"
     assert _detect(text, Category.PERSON) == ["마서준", "어진솔"]
+
+
+def test_english_signature_labels_introduce_korean_names():
+    text = (
+        "Signed by: 사공유나 for and on behalf of the Seller.\n"
+        "Authorized signatory: 독고태린\n"
+        "Attention: 마서준"
+    )
+    assert _detect(text, Category.PERSON) == ["사공유나", "독고태린", "마서준"]

@@ -496,7 +496,8 @@ _LABELED_PAYEE_RE = re.compile(
     r"(?=,|\.|\s|:|$)"
 )
 _EN_LABELED_KOREAN_PERSON_RE = re.compile(
-    r"\b(?i:contact|counsel|witness|reviewer|representative|notice[ \t]+to|copy[ \t]+to|Mr\.|Ms\.|Dr\.)"
+    r"\b(?i:contact|counsel|witness|reviewer|representative|notice[ \t]+to|copy[ \t]+to|"
+    r"signed[ \t]+by|signatory|attention|attn\.?|Mr\.|Ms\.|Dr\.)"
     r"[ \t]*:?[ \t]+([가-힣]{2,4})(?:에게|은|는|이|가|을|를|의)?(?=[,.;\s]|$)"
 )
 _NARRATIVE_KOREAN_PERSON_RE = re.compile(

@@ -232,3 +232,8 @@ def test_korean_nouns_in_the_same_contexts_are_not_names():
         "문서에는 당사자의 서명이 있다."
     )
     assert _detect(text, Category.PERSON) == []
+
+
+def test_standalone_korean_names_may_end_in_particle_like_syllables():
+    text = "서명: 표가은, 육지인; 마하늘\n"
+    assert _detect(text, Category.PERSON) == ["표가은", "육지인", "마하늘"]

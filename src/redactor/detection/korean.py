@@ -513,7 +513,7 @@ _NARRATIVE_KOREAN_PERSON_RE = re.compile(
 # syllables are left out of the last position so "주민은" is not a name.
 _GIVEN_SYLLABLES = frozenset(
     "가건경규나다도동라람래리린림미민빈서석선성세솔수승시아안연영예온우욱원유윤율은인"
-    "재정주준지진찬채태하한해혁현형혜호환후훈희"
+    "재정주준지진찬채태하한해혁현형혜호환후훈희늘"
 )
 _GIVEN_FINAL_SYLLABLES = _GIVEN_SYLLABLES - frozenset("가도은인의이서")
 _STANDALONE_KOREAN_NAME_RE = re.compile(
@@ -953,17 +953,20 @@ class KoreanDetector:
                     continue
                 spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
 
-        shaped = [(m, 1) for m in _STANDALONE_KOREAN_NAME_RE.finditer(text)]
-        shaped += [(m, m.lastindex) for m in _EMBEDDED_KOREAN_NAME_RE.finditer(text)]
-        shaped += [(m, m.lastindex) for m in _CONTEXT_KOREAN_NAME_RE.finditer(text)]
-        for match, group in shaped:
+        # Between delimiters no particle can follow, so a name may end in a
+        # particle-like syllable ("가은"); "서" stays out ("지원서", "고지서").
+        standalone_finals = _GIVEN_SYLLABLES - {"서"}
+        shaped = [(m, 1, standalone_finals) for m in _STANDALONE_KOREAN_NAME_RE.finditer(text)]
+        shaped += [(m, m.lastindex, _GIVEN_FINAL_SYLLABLES) for m in _EMBEDDED_KOREAN_NAME_RE.finditer(text)]
+        shaped += [(m, m.lastindex, _GIVEN_FINAL_SYLLABLES) for m in _CONTEXT_KOREAN_NAME_RE.finditer(text)]
+        for match, group, finals in shaped:
             name = match.group(group)
             given = name[2:] if name[:2] in _COMPOUND_SURNAMES else name[1:]
             if (
                 len(given) != 2
                 or (name[:2] not in _COMPOUND_SURNAMES and name[0] not in _KOREAN_SURNAMES)
                 or given[0] not in _GIVEN_SYLLABLES
-                or given[1] not in _GIVEN_FINAL_SYLLABLES
+                or given[1] not in finals
                 or name in _CHAT_SPEAKER_DENY
                 or name in _KOREAN_ROLE_ALIASES
                 or name in _KOREAN_PERSON_COMMON_WORDS

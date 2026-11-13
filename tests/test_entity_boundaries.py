@@ -214,3 +214,21 @@ def test_korean_name_embedded_in_english_sentence():
 def test_korean_common_noun_in_english_sentence_is_not_a_name():
     text = "The term 우선주 means preferred shares and 조정안 means the proposal."
     assert _detect(text, Category.PERSON) == []
+
+
+def test_korean_names_in_person_specific_prose_contexts():
+    text = (
+        "회사는 표서준에게 원본을 송부한다.\n"
+        "이사회는 감사인으로 육하람을 지명한다.\n"
+        "문서에는 마예린의 서명이 있다."
+    )
+    assert _detect(text, Category.PERSON) == ["표서준", "육하람", "마예린"]
+
+
+def test_korean_nouns_in_the_same_contexts_are_not_names():
+    text = (
+        "회사는 주주에게 배당금을 지급한다.\n"
+        "이사회는 대리인으로 변호사를 지명한다.\n"
+        "문서에는 당사자의 서명이 있다."
+    )
+    assert _detect(text, Category.PERSON) == []

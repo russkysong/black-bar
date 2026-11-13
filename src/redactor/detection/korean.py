@@ -37,7 +37,8 @@ _KOREAN_GENERIC_ORGS = frozenset(
 _KOREAN_PERSON_COMMON_WORDS = frozenset(
     {
         "임산부", "문화적", "임원진", "경영진", "이사진", "연구진", "주주", "주민", "전원", "정원",
-        "우선주", "조정안", "연수원", "유지율", "정지선", "임신", "성장하여", "이력서", "성별", "이민", "임심중", "강의",
+        "우선주", "조정안", "연수원", "유지율", "정지선",
+        "이사회", "위원회", "주주총회", "감사위원회", "임신", "성장하여", "이력서", "성별", "이민", "임심중", "강의",
         "정부", "가족", "부부", "자녀", "아내", "남편", "아들", "딸", "현재", "후보자",
         "수상후보자", "추천서", "공적조서", "서식", "서류", "성명", "생년월일", "직위", "소속",
         "주소", "전화번호", "교수", "교수님", "여사", "사모님", "대표", "이사장", "센터",
@@ -527,6 +528,13 @@ _EMBEDDED_KOREAN_NAME_RE = re.compile(
     r"(?:(?<=[A-Za-z][ \t])|(?<=[A-Za-z][.,;:][ \t]))([가-힣]{3,4})(?![가-힣])"
     r"|(?<![가-힣])([가-힣]{3,4})(?=[ \t]+[A-Za-z])"
 )
+# The same name shape in prose, only where the grammar points at a person:
+# a recipient ("…에게"), an appointee ("대리인으로 …을"), a signer ("…의 서명").
+_CONTEXT_KOREAN_NAME_RE = re.compile(
+    r"(?<![가-힣])([가-힣]{3,4})(?=에게(?![가-힣]))"
+    r"|[가-힣]{2,5}(?:인|자)(?:으)?로[ \t]+([가-힣]{3,4})(?=[을를](?![가-힣]))"
+    r"|(?<![가-힣])([가-힣]{3,4})(?=의[ \t]+(?:[가-힣]+[ \t]+)?(?:서명|날인|인감|동의|승인|위임))"
+)
 _SIGNATURE_KOREAN_PERSON_RE = re.compile(r"(?m)^([가-힣]{3,4})[ \t]*\n([^\n]+)")
 _DASHED_KOREAN_PERSON_RE = re.compile(r"[—–-][ \t]+([가-힣]{3,4})(?=[ \t]*(?:\n|$))")
 # Chat / transcript turn labels ("요병민: …") — 3–4 syllables, not form labels.
@@ -947,6 +955,7 @@ class KoreanDetector:
 
         shaped = [(m, 1) for m in _STANDALONE_KOREAN_NAME_RE.finditer(text)]
         shaped += [(m, m.lastindex) for m in _EMBEDDED_KOREAN_NAME_RE.finditer(text)]
+        shaped += [(m, m.lastindex) for m in _CONTEXT_KOREAN_NAME_RE.finditer(text)]
         for match, group in shaped:
             name = match.group(group)
             given = name[2:] if name[:2] in _COMPOUND_SURNAMES else name[1:]

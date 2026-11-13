@@ -78,3 +78,17 @@ def test_org_keeps_role_word_that_is_the_whole_stem():
     assert _detect("Payment is due to Customer Bank Inc. on demand.", Category.ORG) == [
         "Customer Bank Inc."
     ]
+
+
+def test_korean_legal_form_does_not_attach_to_preceding_prose():
+    text = (
+        "양 당사자는 아래와 같이 약정한다.\n"
+        "주식회사 가온들물류는 화물을 운송한다.\n"
+        "The carrier shall invoice and 주식회사 가온들물류 shall pay.\n"
+        "수탁자는 늘해랑운수 주식회사이다."
+    )
+    assert _detect(text, Category.ORG) == [
+        "주식회사 가온들물류",
+        "주식회사 가온들물류",
+        "늘해랑운수 주식회사",
+    ]

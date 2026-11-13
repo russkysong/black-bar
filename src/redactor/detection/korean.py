@@ -320,6 +320,10 @@ def _is_plausible_suffix_org_name(name: str) -> bool:
         return False
     if value.endswith(_ATTACHED_PARTICLES):
         return False
+    # The end of the previous sentence ("약정한다.") or an English function
+    # word ("and", "to") in front of a prefix-form company is not its name.
+    if value.endswith(".") or (value.isascii() and value.islower()):
+        return False
     trimmed = _trim_trailing_particles(value)
     if (trimmed in _KOREAN_ORG_NAME_NOISE or trimmed in _KOREAN_GENERIC_ORGS
             or value in _KOREAN_ROLE_ALIASES):

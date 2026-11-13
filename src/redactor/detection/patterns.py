@@ -411,7 +411,6 @@ claimant respondent consultant employee purchase order original time loan
 lease independent contractor information settlement fob premises notices product business
 guarantor supplier purchaser vendor customer licensee licensor
 executive board directors ceo cfo coo
-desk department dept division team office
 mr mrs ms miss dr prof
 """.split())
 
@@ -652,6 +651,19 @@ def _shrink_org(text: str, start: int, end: int, *, trim_template_cell: bool = T
     return _strip_trailing_det_alias(text, start, end)
 
 
+# A business function plus a unit word is a recipient desk, not a person
+# ("Legal Department", "Logistics Desk"). The function list is closed so that
+# "Julian Department" in a name field stays a person. One stray word from the
+# next line may trail the unit; a full name there would be two.
+_UNIT_RECIPIENT_RE = re.compile(
+    r"(?:legal|finance|human\s+resources|hr|claims|procurement|purchasing|logistics|"
+    r"shipping|accounts|billing|payroll|compliance|sales|support|operations|"
+    r"customer\s+service)\s+(?:department|dept\.?|desk|division|team|office)"
+    r"(?:[ \t]*\n[ \t]*\S+)?",
+    re.IGNORECASE,
+)
+
+
 def _is_stopword_name(candidate: str) -> bool:
     """True when any token (or hyphen-half) of a person candidate is a known
     non-name word — kills "Authorized Signatory", "General Counsel" etc."""
@@ -845,5 +857,4 @@ class PatternDetector:
                 )
         out.extend(_heuristic_person_names(text))
         return [span for span in out if span.category is not Category.PERSON
-                or not re.fullmatch(r"(?:legal|finance|human\s+resources)\s+department",
-                                    span.text, re.IGNORECASE)]
+                or not _UNIT_RECIPIENT_RE.fullmatch(span.text)]

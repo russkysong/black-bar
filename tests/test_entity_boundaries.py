@@ -237,3 +237,11 @@ def test_korean_nouns_in_the_same_contexts_are_not_names():
 def test_standalone_korean_names_may_end_in_particle_like_syllables():
     text = "서명: 표가은, 육지인; 마하늘\n"
     assert _detect(text, Category.PERSON) == ["표가은", "육지인", "마하늘"]
+
+
+def test_name_before_a_field_label_on_the_next_line_is_kept():
+    text = (
+        "Reviewer: Rowan Pryce\nSupplier: Heron Vale Holdings\n"
+        "Contact: Declan Farrow\nWitness: Tessa Quill\nRecords agent: none\n"
+    )
+    assert _detect(text, Category.PERSON) == ["Rowan Pryce", "Declan Farrow", "Tessa Quill"]

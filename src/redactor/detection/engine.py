@@ -27,6 +27,7 @@ from redactor.detection.patterns import (
     _is_det_alias,
     _org_stem_is_distinctive,
     _PARTY_FIELD_ORG_RE,
+    _end_name_at_line,
     _shrink_org,
     _shrink_person,
     _trailing_org_name,
@@ -389,6 +390,7 @@ class HybridDetector:
                     )
             if s.category is Category.PERSON:
                 ns, ne = _shrink_person(folded, s.start, s.end)
+                ns, ne = _end_name_at_line(folded, ns, ne)
                 if ns >= ne:
                     continue
                 if (ns, ne) != (s.start, s.end) and ns < ne:

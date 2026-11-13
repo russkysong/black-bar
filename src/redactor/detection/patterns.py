@@ -553,6 +553,21 @@ def _shrink_person(text: str, start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
+def _end_name_at_line(text: str, start: int, end: int) -> tuple[int, int]:
+    """A line that already holds "Given Surname" is the whole name.
+
+    The capitalized word opening the next line is a new field or sentence
+    ("Tessa Quill\nRecords"). Kept apart from _shrink_person, which the engine
+    also uses to tell a person line from a wrapped eponymous company.
+    """
+    span = text[start:end]
+    head = span.split("\n")[0].rstrip()
+    if (head != span and len(head.split()) >= 2
+            and head.split()[0].lower().strip(".,") in _GIVEN_NAMES):
+        end = start + len(head)
+    return start, end
+
+
 # Signature-block role lines that NER/regex sometimes glue onto the next org
 # ("General Counsel\\nNimbus Ventures LP" -> keep only the org).
 _ORG_ROLE_LINE_RE = re.compile(
@@ -785,6 +800,7 @@ def _heuristic_person_names(text: str) -> list[TextSpan]:
     out: list[TextSpan] = []
     for m in _NAME_CANDIDATE_RE.finditer(text):
         c_start, c_end = _shrink_person(text, m.start(), m.end())
+        c_start, c_end = _end_name_at_line(text, c_start, c_end)
         cand = text[c_start:c_end]
         tokens = cand.split()
         if len(tokens) < 2:

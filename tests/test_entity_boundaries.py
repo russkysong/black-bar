@@ -97,3 +97,17 @@ def test_korean_legal_form_does_not_attach_to_preceding_prose():
 def test_korean_prefix_company_excludes_sentence_period():
     text = "The goods are delivered to 주식회사 가온들물류. Title passes on delivery."
     assert _detect(text, Category.ORG) == ["주식회사 가온들물류"]
+
+
+def test_korean_contract_role_labels_introduce_person_names():
+    text = (
+        "입회인 사공유나는 계약 체결을 지켜보았다.\n"
+        "대표이사 독고태린과 매수인 마서준에게 각 1부를 교부한다.\n"
+        "양도인 어진솔 역시 같은 의무를 진다."
+    )
+    assert _detect(text, Category.PERSON) == ["사공유나", "독고태린", "마서준", "어진솔"]
+
+
+def test_korean_role_label_followed_by_prose_is_not_a_person():
+    text = "매수인 또는 양도인 모두에게 통지한다. 대표이사 선임은 이사회가 정한다."
+    assert _detect(text, Category.PERSON) == []

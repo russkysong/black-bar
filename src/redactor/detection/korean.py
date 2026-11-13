@@ -470,6 +470,10 @@ _DEFINED_ALIAS_RE = re.compile(
 # Colon or whitespace after the label — but not a glued particle
 # ("당사자에게" has neither, so "에게" cannot be captured as a name).
 # Optional trailing case particle is outside the capture group.
+# What a role label governs in prose ("대표이사 선임은 …"), not who holds it.
+_ROLE_PROSE_NOUNS = frozenset(
+    {"선임", "해임", "사임", "취임", "퇴임", "연임", "변경", "교체", "임기", "명의", "직인", "유고"}
+)
 _LABELED_PERSON_SIMPLE_RE = re.compile(
     r"(?:성\s*명|이\s*름|성함|신청인|신청자|민원인|청구인|"
     r"기안자|결재자|검토자|보고자|보호자|대리인|참석자|"
@@ -477,9 +481,12 @@ _LABELED_PERSON_SIMPLE_RE = re.compile(
     r"피의자|피해자|용의자|참고인|증인|"
     r"신고자|신고인|추천인|환자|"
     r"대표자|담당자|"
-    r"계약자|임차인|임대인|보증인|피보험자|가입자|근로자|사원)"
+    r"계약자|임차인|임대인|보증인|피보험자|가입자|근로자|사원|"
+    # Contract roles that name a signatory or counterparty.
+    r"입회인|대표이사|사내이사|사외이사|매도인|매수인|양도인|양수인|"
+    r"채권자|채무자|위임인|수임인|중재인|서명인|서명자|검수자|인수자|인도자)"
     r"(?:\s*[:：]\s*|[ \t]+)([가-힣]{2,4})"
-    r"(?:은|는|이|가|을|를|의|과|와)?"
+    r"(?:에게|은|는|이|가|을|를|의|과|와)?"
     r"(?=,|\.|\s|:|$)"
 )
 # Space-ok banking payee labels ("예금주 박지훈").
@@ -884,6 +891,7 @@ class KoreanDetector:
                     len(name) < 2
                     or name in _KOREAN_ROLE_ALIASES
                     or name in _KOREAN_PERSON_COMMON_WORDS
+                    or _trim_trailing_particles(name) in _ROLE_PROSE_NOUNS
                     or not _is_plausible_korean_person_surface(name)
                 ):
                     continue

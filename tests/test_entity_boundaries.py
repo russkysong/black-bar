@@ -185,3 +185,19 @@ def test_common_given_names_mark_unlabelled_english_names():
     assert _detect(text, Category.PERSON) == [
         "Nathan Brook", "Lucy Farrow", "Owen Castle", "Hannah Pryce",
     ]
+
+
+def test_korean_names_standing_alone_in_lists_and_cells():
+    text = (
+        "참석: 표서준, 어진솔; 육하람\n"
+        "발신 | 사공유나\n"
+        "수신 | 마예린\n"
+    )
+    assert _detect(text, Category.PERSON) == [
+        "표서준", "어진솔", "육하람", "사공유나", "마예린",
+    ]
+
+
+def test_korean_document_nouns_in_lists_are_not_names():
+    text = "첨부: 지원서, 고지서; 안내문\n구분 | 임원진\n비고 | 주민\n제출: 신청서, 계약서\n"
+    assert _detect(text, Category.PERSON) == []

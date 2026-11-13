@@ -36,7 +36,7 @@ _KOREAN_GENERIC_ORGS = frozenset(
 )
 _KOREAN_PERSON_COMMON_WORDS = frozenset(
     {
-        "임산부", "문화적", "임신", "성장하여", "이력서", "성별", "이민", "임심중", "강의",
+        "임산부", "문화적", "임원진", "경영진", "이사진", "연구진", "주주", "주민", "전원", "정원", "임신", "성장하여", "이력서", "성별", "이민", "임심중", "강의",
         "정부", "가족", "부부", "자녀", "아내", "남편", "아들", "딸", "현재", "후보자",
         "수상후보자", "추천서", "공적조서", "서식", "서류", "성명", "생년월일", "직위", "소속",
         "주소", "전화번호", "교수", "교수님", "여사", "사모님", "대표", "이사장", "센터",
@@ -263,7 +263,8 @@ def is_korean_entity_candidate(text: str, category: Category, *, person_context:
         if surface in _KOREAN_ROLE_ALIASES or _trim_trailing_particles(surface) in _KOREAN_ROLE_ALIASES:
             return False
         return len(tokens) >= 2 or (
-            len(surface) <= 4 and surface[0] in _KOREAN_SURNAMES
+            len(surface) <= 4
+            and (surface[0] in _KOREAN_SURNAMES or surface[:2] in _COMPOUND_SURNAMES)
         )
     if category is Category.ORG:
         if surface in _KOREAN_GENERIC_ORGS:
@@ -503,6 +504,21 @@ _EN_LABELED_KOREAN_PERSON_RE = re.compile(
 _NARRATIVE_KOREAN_PERSON_RE = re.compile(
     r"(?<![가-힣])([가-힣]{3,4})(?:에게|은|는|이|가|의)[ \t]+"
     r"(?=전달|교부|서명|검토|입회|확인|증명|작성|보관|인도)"
+)
+# Syllables common in Korean given names. With a surname in front and both
+# given syllables from this set, a token standing alone between delimiters
+# (list item, table cell, bracket, end of line) reads as a full name. Particle
+# syllables are left out of the last position so "주민은" is not a name.
+_GIVEN_SYLLABLES = frozenset(
+    "가건경규나다도동라람래리린림미민빈서석선성세솔수승시아안연영예온우욱원유윤율은인"
+    "재정주준지진찬채태하한해혁현형혜호환후훈희"
+)
+_GIVEN_FINAL_SYLLABLES = _GIVEN_SYLLABLES - frozenset("가도은인의이서")
+_STANDALONE_KOREAN_NAME_RE = re.compile(
+    r"(?:(?<=^)|(?<=[:：|,;/\[(])|(?<=[:：|,;/][ \t]))"
+    r"([가-힣]{3,4})"
+    r"(?=[ \t]*(?:$|[,;|\])/]|\.(?:\s|$)))",
+    re.MULTILINE,
 )
 _SIGNATURE_KOREAN_PERSON_RE = re.compile(r"(?m)^([가-힣]{3,4})[ \t]*\n([^\n]+)")
 _DASHED_KOREAN_PERSON_RE = re.compile(r"[—–-][ \t]+([가-힣]{3,4})(?=[ \t]*(?:\n|$))")
@@ -921,6 +937,22 @@ class KoreanDetector:
                 if pattern is _DASHED_KOREAN_PERSON_RE and not _trailing_org_name(text[:match.start()].split("\n")[-1].strip()):
                     continue
                 spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
+
+        for match in _STANDALONE_KOREAN_NAME_RE.finditer(text):
+            name = match.group(1)
+            given = name[2:] if name[:2] in _COMPOUND_SURNAMES else name[1:]
+            if (
+                len(given) != 2
+                or (name[:2] not in _COMPOUND_SURNAMES and name[0] not in _KOREAN_SURNAMES)
+                or given[0] not in _GIVEN_SYLLABLES
+                or given[1] not in _GIVEN_FINAL_SYLLABLES
+                or name in _CHAT_SPEAKER_DENY
+                or name in _KOREAN_ROLE_ALIASES
+                or not is_korean_entity_candidate(name, Category.PERSON, person_context=True)
+                or any(a <= match.start(1) < b for a, b in org_ranges)
+            ):
+                continue
+            spans.append(_span(text, match, 1, Category.PERSON, 0.85, Source.STRUCTURE))
 
         for match in _CHAT_SPEAKER_RE.finditer(text):
             name = match.group(1)

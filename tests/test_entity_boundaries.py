@@ -201,3 +201,16 @@ def test_korean_names_standing_alone_in_lists_and_cells():
 def test_korean_document_nouns_in_lists_are_not_names():
     text = "첨부: 지원서, 고지서; 안내문\n구분 | 임원진\n비고 | 주민\n제출: 신청서, 계약서\n"
     assert _detect(text, Category.PERSON) == []
+
+
+def test_korean_name_embedded_in_english_sentence():
+    text = (
+        "The board appoints 표서준 as secretary. 육하람 approves the minutes.\n"
+        "The seal of 사공유나 was checked against the register."
+    )
+    assert _detect(text, Category.PERSON) == ["표서준", "육하람", "사공유나"]
+
+
+def test_korean_common_noun_in_english_sentence_is_not_a_name():
+    text = "The term 우선주 means preferred shares and 조정안 means the proposal."
+    assert _detect(text, Category.PERSON) == []

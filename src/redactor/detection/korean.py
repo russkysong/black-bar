@@ -36,7 +36,8 @@ _KOREAN_GENERIC_ORGS = frozenset(
 )
 _KOREAN_PERSON_COMMON_WORDS = frozenset(
     {
-        "임산부", "문화적", "임원진", "경영진", "이사진", "연구진", "주주", "주민", "전원", "정원", "임신", "성장하여", "이력서", "성별", "이민", "임심중", "강의",
+        "임산부", "문화적", "임원진", "경영진", "이사진", "연구진", "주주", "주민", "전원", "정원",
+        "우선주", "조정안", "연수원", "유지율", "정지선", "임신", "성장하여", "이력서", "성별", "이민", "임심중", "강의",
         "정부", "가족", "부부", "자녀", "아내", "남편", "아들", "딸", "현재", "후보자",
         "수상후보자", "추천서", "공적조서", "서식", "서류", "성명", "생년월일", "직위", "소속",
         "주소", "전화번호", "교수", "교수님", "여사", "사모님", "대표", "이사장", "센터",
@@ -520,6 +521,12 @@ _STANDALONE_KOREAN_NAME_RE = re.compile(
     r"(?=[ \t]*(?:$|[,;|\])/]|\.(?:\s|$)))",
     re.MULTILINE,
 )
+# The same name shape as one Hangul word inside an English sentence
+# ("appoints 표서준 as secretary").
+_EMBEDDED_KOREAN_NAME_RE = re.compile(
+    r"(?:(?<=[A-Za-z][ \t])|(?<=[A-Za-z][.,;:][ \t]))([가-힣]{3,4})(?![가-힣])"
+    r"|(?<![가-힣])([가-힣]{3,4})(?=[ \t]+[A-Za-z])"
+)
 _SIGNATURE_KOREAN_PERSON_RE = re.compile(r"(?m)^([가-힣]{3,4})[ \t]*\n([^\n]+)")
 _DASHED_KOREAN_PERSON_RE = re.compile(r"[—–-][ \t]+([가-힣]{3,4})(?=[ \t]*(?:\n|$))")
 # Chat / transcript turn labels ("요병민: …") — 3–4 syllables, not form labels.
@@ -938,8 +945,10 @@ class KoreanDetector:
                     continue
                 spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
 
-        for match in _STANDALONE_KOREAN_NAME_RE.finditer(text):
-            name = match.group(1)
+        shaped = [(m, 1) for m in _STANDALONE_KOREAN_NAME_RE.finditer(text)]
+        shaped += [(m, m.lastindex) for m in _EMBEDDED_KOREAN_NAME_RE.finditer(text)]
+        for match, group in shaped:
+            name = match.group(group)
             given = name[2:] if name[:2] in _COMPOUND_SURNAMES else name[1:]
             if (
                 len(given) != 2
@@ -948,11 +957,12 @@ class KoreanDetector:
                 or given[1] not in _GIVEN_FINAL_SYLLABLES
                 or name in _CHAT_SPEAKER_DENY
                 or name in _KOREAN_ROLE_ALIASES
+                or name in _KOREAN_PERSON_COMMON_WORDS
                 or not is_korean_entity_candidate(name, Category.PERSON, person_context=True)
-                or any(a <= match.start(1) < b for a, b in org_ranges)
+                or any(a <= match.start(group) < b for a, b in org_ranges)
             ):
                 continue
-            spans.append(_span(text, match, 1, Category.PERSON, 0.85, Source.STRUCTURE))
+            spans.append(_span(text, match, group, Category.PERSON, 0.85, Source.STRUCTURE))
 
         for match in _CHAT_SPEAKER_RE.finditer(text):
             name = match.group(1)

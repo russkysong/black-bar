@@ -46,3 +46,17 @@ def test_postal_address_keeps_trailing_country():
 def test_postal_address_country_needs_the_comma_continuation():
     text = "Mail it to 88 Birch Avenue, Denver, CO 80202. USA counsel will reply."
     assert _detect(text, Category.ADDRESS) == ["88 Birch Avenue, Denver, CO 80202"]
+
+
+def test_romanized_korean_address_inside_korean_sentence():
+    text = (
+        "송달 장소는 Room 803, 77 Mapo-daero, Mapo-gu, Seoul 04158, Republic of Korea로 한다.\n"
+        "창고: 5F, Saebom Building, 12 Dosan-daero, Gangnam-gu, Seoul 06040, Korea\n"
+        "Branch office:\n9, World Cup buk-ro, Mapo-gu\nSeoul 03925, South Korea\n"
+    )
+    assert _detect(text, Category.ADDRESS) == [
+        "Room 803, 77 Mapo-daero, Mapo-gu, Seoul 04158, Republic of Korea",
+        "5F, Saebom Building, 12 Dosan-daero, Gangnam-gu, Seoul 06040, Korea",
+        "9, World Cup buk-ro, Mapo-gu\nSeoul 03925, South Korea",
+    ]
+    assert _detect(text, Category.PERSON) == []

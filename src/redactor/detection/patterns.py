@@ -91,11 +91,15 @@ _ADDRESS = (
 _KR_POSTAL_SEP = r"(?:,[ \t]*(?:\r?\n[ \t]*)?|[ \t]*\r?\n[ \t]*)"
 _KR_LOCALITY = r"[A-Z][A-Za-z-]*(?:[ \t]+[A-Z][A-Za-z-]*){0,2}(?:[ \t]+\d{5})?"
 _KR_ROMANIZED_ADDRESS = (
-    rf"(?:{_ORG_TOKEN}(?:[ \t]+{_ORG_TOKEN}){{0,3}}[ \t]+(?i:Tower|Building|Bldg\.?)[ \t]*\r?\n[ \t]*)?"
-    r"\d{1,5}(?:-\d{1,5})?(?:,[ \t]*|[ \t]+)[A-Z][A-Za-z0-9-]*-(?i:daero|ro|gil)"
+    # Unit or floor, then a named building, each closed by a comma or line break.
+    r"(?:(?:(?i:Unit|Suite|Room|Apt\.?)[ \t]+[0-9A-Za-z-]+|\d{1,3}F),[ \t]*)?"
+    rf"(?:{_ORG_TOKEN}(?:[ \t]+{_ORG_TOKEN}){{0,3}}[ \t]+(?i:Tower|Building|Bldg\.?)"
+    r"(?:,[ \t]*|[ \t]*\r?\n[ \t]*))?"
+    r"\d{1,5}(?:-\d{1,5})?(?:,[ \t]*|[ \t]+)(?:[A-Z][A-Za-z0-9]*[ \t]+){0,2}"
+    r"[A-Za-z][A-Za-z0-9-]*-(?i:daero|ro|gil)"
     r"(?:[ \t]+\d{1,4}(?i:beon)?-gil)?"
     rf"(?:{_KR_POSTAL_SEP}{_KR_LOCALITY}){{1,5}}{_KR_POSTAL_SEP}"
-    r"(?i:Republic[ \t]+of[ \t]+Korea|South[ \t]+Korea)(?:[ \t]+\d{5})?"
+    r"(?i:Republic[ \t]+of[ \t]+Korea|South[ \t]+Korea|Korea)(?:[ \t]+\d{5})?"
 )
 
 # Non-US addresses, anchored on the national postal-code shape (the reliable
@@ -255,7 +259,7 @@ _RULES: list[_Rule] = [
         confidence=0.85,
     ),
     _rule("identifiers.address", rf"\b({_ADDRESS})", Category.ADDRESS),
-    _rule("identifiers.address-kr-romanized", rf"(?<![\w-])({_KR_ROMANIZED_ADDRESS})\b", Category.ADDRESS),
+    _rule("identifiers.address-kr-romanized", rf"(?<![\w-])({_KR_ROMANIZED_ADDRESS})(?![A-Za-z0-9])", Category.ADDRESS),
     _rule("identifiers.address-uk",
           rf"\b({_INTL_SEG}(?:,{_WS}*{_INTL_SEG}){{0,3}},?{_WS}+{_UK_POSTCODE}\b{_UK_COUNTRY}?)",
           Category.ADDRESS, confidence=0.9),

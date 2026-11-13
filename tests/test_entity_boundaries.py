@@ -111,3 +111,8 @@ def test_korean_contract_role_labels_introduce_person_names():
 def test_korean_role_label_followed_by_prose_is_not_a_person():
     text = "매수인 또는 양도인 모두에게 통지한다. 대표이사 선임은 이사회가 정한다."
     assert _detect(text, Category.PERSON) == []
+
+
+def test_korean_role_field_label_is_not_a_chat_speaker():
+    text = "납품 확인\n인도자: 마서준\n인수자: 어진솔\n"
+    assert _detect(text, Category.PERSON) == ["마서준", "어진솔"]

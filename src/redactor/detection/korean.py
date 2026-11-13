@@ -929,6 +929,8 @@ class KoreanDetector:
                 or name.endswith(_CHAT_SPEAKER_FORM_SUFFIXES)
                 or name[0] not in _KOREAN_SURNAMES
                 or not _is_plausible_korean_person_surface(name)
+                # "인수자: 홍길동" is a role field, not a speaker turn.
+                or _LABELED_PERSON_SIMPLE_RE.match(text, match.start(1))
             ):
                 continue
             spans.append(

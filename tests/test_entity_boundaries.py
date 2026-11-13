@@ -92,3 +92,8 @@ def test_korean_legal_form_does_not_attach_to_preceding_prose():
         "주식회사 가온들물류",
         "늘해랑운수 주식회사",
     ]
+
+
+def test_korean_prefix_company_excludes_sentence_period():
+    text = "The goods are delivered to 주식회사 가온들물류. Title passes on delivery."
+    assert _detect(text, Category.ORG) == ["주식회사 가온들물류"]

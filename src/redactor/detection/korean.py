@@ -428,7 +428,8 @@ _LEGAL_ORG_PREFIX = (
     r"합명회사|사단법인|재단법인)"
 )
 _LEGAL_ORG_RE = re.compile(
-    rf"(({_LEGAL_ORG_PREFIX})\s*([가-힣A-Za-z0-9·&.-]{{2,24}}))"
+    # The name ends on a letter or digit, never on the sentence's own period.
+    rf"(({_LEGAL_ORG_PREFIX})\s*([가-힣A-Za-z0-9·&.-]{{1,23}}[가-힣A-Za-z0-9]))"
 )
 _LEGAL_ORG_SUFFIX_RE = re.compile(
     r"(?<![가-힣A-Za-z0-9])"

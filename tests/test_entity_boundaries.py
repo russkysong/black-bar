@@ -159,7 +159,10 @@ def _model_address(text, surface):
 
     start = text.index(surface)
     entity = dict(start=start, end=start + len(surface), text=surface, score=0.9, label="address")
-    detector = GlinerDetector("stub", 0.5, profile="entities")
+    # The optional gliner package is absent in CI; only the adapter is under test.
+    detector = GlinerDetector.__new__(GlinerDetector)
+    detector.threshold = 0.5
+    detector.profile = "entities"
     detector.model = SimpleNamespace(predict_entities=lambda *args, **kwargs: [entity])
     return [s.text for s in detector.detect(text) if s.category is Category.ADDRESS]
 

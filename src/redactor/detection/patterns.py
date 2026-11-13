@@ -411,6 +411,7 @@ claimant respondent consultant employee purchase order original time loan
 lease independent contractor information settlement fob premises notices product business
 guarantor supplier purchaser vendor customer licensee licensor
 executive board directors ceo cfo coo
+desk department dept division team office
 mr mrs ms miss dr prof
 """.split())
 

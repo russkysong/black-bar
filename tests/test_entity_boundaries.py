@@ -125,3 +125,12 @@ def test_english_signature_labels_introduce_korean_names():
         "Attention: 마서준"
     )
     assert _detect(text, Category.PERSON) == ["사공유나", "독고태린", "마서준"]
+
+
+def test_attention_line_naming_a_unit_is_not_a_person():
+    text = (
+        "Attention: Claims Department\nReplies go to the mail room.\n"
+        "Attn: Procurement Team\n"
+        "Attention: Dana Whitlock\n"
+    )
+    assert _detect(text, Category.PERSON) == ["Dana Whitlock"]

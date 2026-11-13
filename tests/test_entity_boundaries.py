@@ -150,3 +150,25 @@ def test_party_field_value_is_an_organization_bounded_by_its_line():
 def test_wrapped_organization_name_stays_whole():
     text = "The carrier is Transcontinental Maritime\nLogistics Corporation, a Delaware company."
     assert _detect(text, Category.ORG) == ["Transcontinental Maritime\nLogistics Corporation"]
+
+
+def _model_address(text, surface):
+    from types import SimpleNamespace
+
+    from redactor.detection.gliner import GlinerDetector
+
+    start = text.index(surface)
+    entity = dict(start=start, end=start + len(surface), text=surface, score=0.9, label="address")
+    detector = GlinerDetector("stub", 0.5, profile="entities")
+    detector.model = SimpleNamespace(predict_entities=lambda *args, **kwargs: [entity])
+    return [s.text for s in detector.detect(text) if s.category is Category.ADDRESS]
+
+
+def test_model_address_naming_only_a_company_office_is_dropped():
+    text = "서류는 (주)가온들물류 본점으로 보낸다."
+    assert _model_address(text, "(주)가온들물류 본점") == []
+
+
+def test_model_address_with_a_street_number_is_kept():
+    text = "서류는 서울특별시 중구 세종대로 110으로 보낸다."
+    assert _model_address(text, "서울특별시 중구 세종대로 110") == ["서울특별시 중구 세종대로 110"]

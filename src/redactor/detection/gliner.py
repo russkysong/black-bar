@@ -255,6 +255,10 @@ class GlinerDetector:
                 if (not words or all(word in _ADDRESS_LABEL_WORDS for word in words)
                         or re.fullmatch(r"e[-\s]?mail\s+address(?:es)?", surface.strip("[]"), re.IGNORECASE)):
                     continue
+                # "(주)가온들물류 본점" names a company's office, not where it is.
+                if (not any(ch.isdigit() for ch in surface)
+                        and re.search(r"\(주\)|㈜|주식회사|유한회사", surface)):
+                    continue
             if category in _NAMEISH:
                 if _has_hangul(surface):
                     if not is_korean_entity_candidate(surface, category, person_context=(

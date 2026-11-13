@@ -60,3 +60,21 @@ def test_romanized_korean_address_inside_korean_sentence():
         "9, World Cup buk-ro, Mapo-gu\nSeoul 03925, South Korea",
     ]
     assert _detect(text, Category.PERSON) == []
+
+
+def test_org_drops_leading_party_role_word():
+    text = (
+        "Lender Kestrel Ridge Capital LLC advances the loan to Borrower "
+        "Tamsin & Holt LLP.\nSeller Wexcombe Marine Ltd. delivers the vessel."
+    )
+    assert _detect(text, Category.ORG) == [
+        "Kestrel Ridge Capital LLC",
+        "Tamsin & Holt LLP",
+        "Wexcombe Marine Ltd.",
+    ]
+
+
+def test_org_keeps_role_word_that_is_the_whole_stem():
+    assert _detect("Payment is due to Customer Bank Inc. on demand.", Category.ORG) == [
+        "Customer Bank Inc."
+    ]

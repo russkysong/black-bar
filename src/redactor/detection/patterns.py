@@ -528,6 +528,14 @@ _ORG_ROLE_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 _ORG_BLANK_LINE_RE = re.compile(r"\n[ \t\xa0]*\n+")
+# A party role written directly before the name ("Licensor Northgate
+# Analytics LLC") is the defined term, not part of the name.
+_ORG_PARTY_ROLE_RE = re.compile(
+    r"^(?:licensor|licensee|lender|borrower|buyer|seller|purchaser|supplier|"
+    r"vendor|customer|landlord|tenant|lessor|lessee|guarantor|contractor|"
+    r"consultant|employer|claimant|respondent|plaintiff|defendant)[ \t]+(?=[A-Z])",
+    re.IGNORECASE,
+)
 
 
 _KO_CORPORATE_FORMS = frozenset({"주식회사", "유한회사", "유한책임회사", "합명회사", "합자회사"})
@@ -589,6 +597,15 @@ def _shrink_org(text: str, start: int, end: int, *, trim_template_cell: bool = T
     if m:
         start = start + m.end()
         span = text[start:end]
+    role = _ORG_PARTY_ROLE_RE.match(span)
+    if role:
+        from redactor.detection.precision import looks_distinctive
+
+        # "Customer Bank Inc." keeps its role word: nothing else names it.
+        stem = [t for t in span[role.end():].replace(",", " ").split() if not _token_is_org_suffix(t)]
+        if len(stem) >= 2 or (stem and looks_distinctive(stem[0])):
+            start += role.end()
+            span = text[start:end]
     # NER may stop mid-label; inspect the source beyond its proposed endpoint.
     field = _NEXT_FIELD_RE.search(text, start, min(len(text), end + 40))
     if field and field.start() < end:

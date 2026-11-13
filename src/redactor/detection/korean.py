@@ -642,7 +642,11 @@ _STREET_ADDRESS_RE = re.compile(
     r"\s+[가-힣]+(?:시|군|구)\s+(?:[가-힣0-9]+(?:시|군|구|읍|면|동)\s+){0,4}"
     r"[가-힣0-9·-]+(?:로|길)\d*(?:번길)?\s*\d+(?:-\d+)?"
     r"(?:\s*\([^)]*\))?"
-    r"(?:\s*,\s*\d+\s*층)?)"
+    # Building/floor/unit after the comma. A named building block ("비동")
+    # counts only with a floor or unit number, so prose such as "행동 강령"
+    # after the comma is left alone.
+    r"(?:\s*,\s*(?:(?:\d{1,4}|[가-힣A-Za-z]{1,3})동[ \t]+\d+\s*(?:층|호)(?:[ \t]+\d+\s*호)?"
+    r"|\d{1,4}동|\d+\s*층(?:[ \t]+\d+\s*호)?|\d+\s*호))?)"
 )
 
 

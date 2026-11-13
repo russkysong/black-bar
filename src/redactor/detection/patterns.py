@@ -360,6 +360,10 @@ _RULES: list[_Rule] = [
 
 # Common given names (curated, lowercase). A hit on the first token of a
 # name-shaped candidate is a strong person signal.
+# The block from "aaron abigail" on is a general list of English-language
+# given names. Names that are also everyday words or places (grace, miles,
+# jordan, victoria ...) are left out of that block: the first token alone must
+# be a safe person signal.
 _GIVEN_NAMES = frozenset("""
 james john robert michael william david richard joseph thomas charles christopher
 daniel matthew anthony mark donald steven paul andrew joshua kenneth kevin brian
@@ -394,6 +398,39 @@ isidore jasper leopold lionel mortimer percival quentin reginald rufus thaddeus
 ulysses wallace winston alistair bartholomew cuthbert humphrey montgomery
 priyanka deepika lakshmi meera pooja sneha nisha kavita shreya
 kwabena kwame kofi kojo yaw ama abena esi akosua chioma ngozi emeka oluwaseun
+aaron abigail adrian aidan alan albert alex alice alicia alison allen amelia
+andre angus anita annabel anne annie antonia archie ariana arnold audrey avery
+barry beatrix belinda ben bernard beth bethany blake bobby bradley brendan brett
+bruce bryan caleb callum cameron carmen caroline carrie casey cassandra cecil
+cedric celia charlie charlotte chloe clara clare claire clive colin connor conrad
+craig curtis damian damien danielle darren daphne declan derek diana diane
+dominic dorian doris dorothy douglas duncan dylan edgar edith edmund edwin eileen
+elaine eleanor elena elias elijah elise ella ellen elliot elliott elsie emil
+emily emma erica erin ernest esther ethan eugene eva evan evelyn felicity felix
+fiona freddie frederick gabriel gareth gavin gemma geoffrey gerald gillian gina
+giles gloria gordon graham gregory greta gwen hamish hannah harold harriet harry
+harvey heather hector heidi helen helena henry herbert hilary howard hugh hugo
+ian imogen irene isaac isabel isabella isla ivan jacqueline jake jamie
+janet janice jared jasmine jean jeanette jenna jennifer jenny jeremy jerome
+jessica jill joan joanna joanne jocelyn joel joanna josephine joyce judith julia
+julie juliet justin karen kate katherine kathleen kathryn katie keith
+kelly kenny kieran kirsten kyle laura lauren laurence lawrence leah leo leon
+leonard leslie lewis liam lillian linda lisa lloyd logan lois lorna louis louisa
+louise lucas lucy luke lydia lynn mabel madeleine maggie malcolm marcus margaret
+maria marian marianne marie marilyn marion marjorie marlene martha martin martina
+mason maureen maurice megan melanie melissa meredith mia mildred millie miranda
+miriam mitchell molly monica morgan muriel nadia nancy naomi natalie natasha
+nathan nathaniel neil nell nicola nicole nigel nina noah noel nora norma norman
+oliver olivia oscar owen pamela patricia patrick paula pauline peggy penelope
+peter philip phillip philippa phoebe phyllis priscilla rachel ralph ramona
+raymond rebecca regina renee rhys rita robin roderick rodney roger roland ronan
+rory rosalind rosemary ross rowan roy rupert russell ruth sabrina sally samantha
+samuel sandra sara sean sebastian selina seth shane shannon sharon sheila shirley
+sidney silas simon simone sonia sophia sophie spencer stanley stella stephanie
+stephen stuart susan susanna suzanne sylvia tamara tania tanya tara teresa
+terence tessa theodore theresa tobias toby todd tracy trevor tristan ursula
+valerie vanessa vera vernon veronica vincent vivienne walter wanda wendy wesley
+wilfred winifred xavier yvette yvonne zachary zoe
 """.split())
 
 # Words that look like names but aren't — legal/doc/calendar/role terms.

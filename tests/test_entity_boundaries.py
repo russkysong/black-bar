@@ -175,3 +175,13 @@ def test_model_address_naming_only_a_company_office_is_dropped():
 def test_model_address_with_a_street_number_is_kept():
     text = "서류는 서울특별시 중구 세종대로 110으로 보낸다."
     assert _model_address(text, "서울특별시 중구 세종대로 110") == ["서울특별시 중구 세종대로 110"]
+
+
+def test_common_given_names_mark_unlabelled_english_names():
+    text = (
+        "The file was handed to Nathan Brook after Lucy Farrow signed it; "
+        "Owen Castle kept the copy and Hannah Pryce logged it."
+    )
+    assert _detect(text, Category.PERSON) == [
+        "Nathan Brook", "Lucy Farrow", "Owen Castle", "Hannah Pryce",
+    ]

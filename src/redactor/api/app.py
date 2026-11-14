@@ -7,7 +7,9 @@ frontend from frontend/dist at / (routes win over the static mount).
 from __future__ import annotations
 
 import hmac
+import ipaddress
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -53,6 +55,68 @@ def _allows_query_token(path: str) -> bool:
     ) or "/export/censored." in path
 
 
+def _hostname(authority: str) -> str | None:
+    """Hostname of a ``host[:port]`` value, or None when it cannot be parsed."""
+    try:
+        return urlsplit("//" + authority).hostname
+    except ValueError:
+        return None
+
+
+def _ip(hostname: str):
+    try:
+        return ipaddress.ip_address(hostname)
+    except ValueError:
+        return None
+
+
+def _is_loopback_name(hostname: str) -> bool:
+    if hostname == "localhost" or hostname.endswith(".localhost"):
+        return True
+    address = _ip(hostname)
+    return address is not None and address.is_loopback
+
+
+def _host_allowed(host_header: str) -> bool:
+    """Serve loopback names and IP literals only.
+
+    A web page can point its own DNS name at 127.0.0.1 (DNS rebinding) and
+    would then be same-origin with this server. Its requests still carry that
+    DNS name in ``Host``, so any name that is not local is refused. An IP
+    literal cannot be rebound, which keeps ``--host 0.0.0.0`` usable by address.
+    """
+    hostname = _hostname(host_header) if host_header else None
+    if not hostname:
+        return False
+    return _is_loopback_name(hostname) or _ip(hostname) is not None
+
+
+def _origin_allowed(origin: str, host_header: str) -> bool:
+    """A page may call the API only if it is local or served by this server."""
+    try:
+        parts = urlsplit(origin)
+        hostname = parts.hostname
+    except ValueError:
+        return False
+    if not hostname:
+        return False  # "null" and other opaque origins
+    return _is_loopback_name(hostname) or parts.netloc.lower() == host_header.lower()
+
+
+def _refusal(request) -> tuple[str, str] | None:
+    host = request.headers.get("host", "")
+    if not _host_allowed(host):
+        return "forbidden_host", "this server only answers local addresses"
+    origin = request.headers.get("origin")
+    if (
+        origin is not None
+        and request.url.path.startswith("/api/v1/")
+        and not _origin_allowed(origin, host)
+    ):
+        return "forbidden_origin", "requests from other sites are not accepted"
+    return None
+
+
 def create_app(sessions_dir: Path | None = None, app_token: str | None = None) -> FastAPI:
     app = FastAPI(title="Black-Bar", version=__version__)
     app.state.store = SessionStore(sessions_dir or get_settings().sessions_dir)
@@ -73,6 +137,13 @@ def create_app(sessions_dir: Path | None = None, app_token: str | None = None) -
 
     @app.middleware("http")
     async def security_headers(request, call_next):
+        refusal = _refusal(request)
+        if refusal:
+            return JSONResponse(
+                {"detail": error_detail(*refusal)},
+                status_code=403,
+                headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
+            )
         expected = app.state.app_token
         if (
             expected

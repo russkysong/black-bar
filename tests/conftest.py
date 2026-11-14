@@ -7,7 +7,16 @@ from __future__ import annotations
 
 import os
 
+import functools
+
 import pytest
+from starlette.testclient import TestClient
+
+# The server refuses hostnames that are not local, so API tests call it the
+# way a browser on this machine does instead of as Starlette's "testserver".
+TestClient.__init__ = functools.partialmethod(  # type: ignore[method-assign]
+    TestClient.__init__, base_url="http://127.0.0.1:8000"
+)
 
 
 def parse_shard(value: str) -> tuple[int, int]:

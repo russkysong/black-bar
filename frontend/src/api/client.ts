@@ -21,7 +21,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let resp: Response
   try {
-    resp = await fetch(`${apiBase()}${path}`, withAuth(init))
+    resp = await fetch(`${launchApiBase()}${path}`, withAuth(init))
   } catch (e) {
     if (e instanceof TypeError) {
       throw new ApiError(0, 'Local Blackbar API is not reachable. Start it with redactor serve, then reload.')
@@ -93,7 +93,7 @@ export function apiBase(search = currentSearch(), hash = currentHash()): string 
   return configured ?? DEFAULT_BASE
 }
 
-export function backendUrl(url: string, base = apiBase()): string {
+export function backendUrl(url: string, base = launchApiBase()): string {
   if (base !== DEFAULT_BASE && url.startsWith(DEFAULT_BASE)) {
     return `${base}${url.slice(DEFAULT_BASE.length)}`
   }
@@ -104,8 +104,28 @@ export function appToken(search = currentSearch(), hash = currentHash()): string
   return hashParams(hash).get(TOKEN_PARAM) ?? new URLSearchParams(search).get(TOKEN_PARAM) ?? ''
 }
 
+// The desktop shell passes bb_api and bb_token in the launch URL, and the app
+// later writes the open document's id into the hash. Read both once at launch
+// so that hash change cannot drop the token or the backend address.
+let launch: { base: string, token: string } | null = null
+
+function launchSettings(): { base: string, token: string } {
+  launch ??= { base: apiBase(), token: appToken() }
+  return launch
+}
+
+function launchApiBase(): string {
+  return launchSettings().base
+}
+
+function launchToken(): string {
+  return launchSettings().token
+}
+
+if (typeof window !== 'undefined') launchSettings()
+
 function withAuth(init?: RequestInit): RequestInit | undefined {
-  const token = appToken()
+  const token = launchToken()
   if (!token) return init
   const headers = new Headers(init?.headers)
   headers.set('x-blackbar-token', token)
@@ -113,7 +133,7 @@ function withAuth(init?: RequestInit): RequestInit | undefined {
 }
 
 function withToken(url: string): string {
-  const token = appToken()
+  const token = launchToken()
   url = backendUrl(url)
   if (!token) return url
   const sep = url.includes('?') ? '&' : '?'
@@ -129,7 +149,7 @@ function json(body: unknown): RequestInit {
 }
 
 export const api = {
-  fileUrl: (docId: string) => withToken(`${apiBase()}/documents/${docId}/file`),
+  fileUrl: (docId: string) => withToken(`${launchApiBase()}/documents/${docId}/file`),
 
   async upload(file: File): Promise<DocumentResponse> {
     const form = new FormData()

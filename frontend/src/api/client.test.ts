@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, apiBase, ApiError, appToken, backendUrl } from './client'
 
 describe('desktop API routing', () => {
@@ -54,5 +54,36 @@ describe('desktop API routing', () => {
     } finally {
       globalThis.fetch = originalFetch
     }
+  })
+
+  describe('after the app rewrites the URL hash', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    })
+
+    it('keeps the launch token and backend for later requests', async () => {
+      const location = {
+        search: '?bb_api=http://127.0.0.1:49152/api/v1',
+        hash: '#bb_token=secret',
+      }
+      vi.stubGlobal('window', { location })
+      const calls: Array<[string, RequestInit | undefined]> = []
+      vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+        calls.push([url, init])
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      })
+      vi.resetModules()
+      const fresh = await import('./client')
+
+      location.hash = '#0123456789ab'
+      await fresh.api.getConfig()
+
+      expect(calls[0][0]).toBe('http://127.0.0.1:49152/api/v1/config')
+      expect(new Headers(calls[0][1]?.headers).get('x-blackbar-token')).toBe('secret')
+      expect(fresh.api.fileUrl('0123456789ab')).toBe(
+        'http://127.0.0.1:49152/api/v1/documents/0123456789ab/file?bb_token=secret',
+      )
+    })
   })
 })

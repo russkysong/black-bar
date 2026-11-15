@@ -17,8 +17,9 @@ export default function App() {
   useEffect(() => {
     loadConfig()
     // Restore an in-progress review session after a refresh (#<docId>).
+    // Only a document id: the desktop shell's #bb_token=... is not a session.
     const docId = window.location.hash.slice(1)
-    if (docId) useStore.getState().restoreSession(docId)
+    if (/^[a-f0-9]{12}$/.test(docId)) useStore.getState().restoreSession(docId)
   }, [loadConfig])
 
   useEffect(() => {

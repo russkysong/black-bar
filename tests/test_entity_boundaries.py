@@ -293,3 +293,19 @@ def test_everyday_word_first_names_without_person_context_are_not_names():
 def test_standalone_korean_names_on_windows_line_endings():
     text = "발신 | 표서준\r\n수신 | 육하람\r\n명부\r\n마예린, 변지후\r\n"
     assert _detect(text, Category.PERSON) == ["표서준", "육하람", "마예린", "변지후"]
+
+
+def test_context_first_name_listed_beside_a_person():
+    text = (
+        "Holders: Hunter Vale / Martin Reed\n"
+        "보관인: 표서준 | Austin Pell\n"
+        "The file bears Robin Wood beside Chase Morrow.\n"
+    )
+    assert sorted(_detect(text, Category.PERSON)) == sorted(
+        ["Hunter Vale", "Martin Reed", "표서준", "Austin Pell", "Robin Wood", "Chase Morrow"]
+    )
+
+
+def test_bank_or_group_listed_beside_a_person_is_not_a_person():
+    text = "Payees: Martin Reed, Chase Bank\nParties: Martin Reed, Hunter Group\n"
+    assert _detect(text, Category.PERSON) == ["Martin Reed", "Martin Reed"]

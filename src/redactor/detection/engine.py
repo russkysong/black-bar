@@ -218,6 +218,43 @@ def propagate(text: str, spans: list[TextSpan], *, validated_people: set[str] | 
     return out
 
 
+# A person listed right beside another person ("Julian Banks / Martin Brook",
+# "강지유 | Miles Shaw", "[Robin Chase] [Miles Shaw]"). Only first names held
+# back for needing context (_CONTEXT_GIVEN_NAMES) are taken this way.
+_LIST_GAP = r"[ \t]*(?:[/;|,&]|\][ \t]*\[|\band\b|\bbeside\b)[ \t]*"
+_LATIN_PAIR = r"([A-Z][a-z]+[ \t]+[A-Z][a-z]+)(?![ \t]*[A-Za-z])"
+
+
+def listed_beside_person(text: str, spans: list[TextSpan]) -> list[TextSpan]:
+    from redactor.detection.patterns import (
+        _CONTEXT_GIVEN_NAMES, _INSTITUTION_STEM_TAILS, _NAME_STOPWORDS, _ORG_SUFFIX_WORDS, _STREET,
+    )
+
+    place_or_org = re.compile(rf"(?:{_STREET})", re.IGNORECASE)
+
+    out: list[TextSpan] = []
+    for s in spans:
+        if s.category is not Category.PERSON:
+            continue
+        hits = [re.match(_LIST_GAP + _LATIN_PAIR, text[s.end:s.end + 60])]
+        left = re.search(r"(?<![A-Za-z])" + _LATIN_PAIR.replace("(?![ \\t]*[A-Za-z])", "") + _LIST_GAP + r"$",
+                         text[max(0, s.start - 60):s.start])
+        for m, base in ((hits[0], s.end), (left, max(0, s.start - 60))):
+            if m is None:
+                continue
+            start, end = base + m.start(1), base + m.end(1)
+            tokens = text[start:end].split()
+            if (tokens[0].lower() not in _CONTEXT_GIVEN_NAMES
+                    or any(t.lower() in _NAME_STOPWORDS for t in tokens)
+                    or tokens[-1].lower() in _ORG_SUFFIX_WORDS | _INSTITUTION_STEM_TAILS
+                    or place_or_org.fullmatch(tokens[-1])
+                    or _covered(spans, start, end) or _covered(out, start, end)):
+                continue
+            out.append(TextSpan(start=start, end=end, text=text[start:end], category=Category.PERSON,
+                                confidence=0.6, sources=[Source.REGEX]))
+    return out
+
+
 _TRUSTED_SOURCES = frozenset({Source.STRUCTURE, Source.WATCHLIST, Source.SEARCH})
 
 
@@ -439,6 +476,7 @@ class HybridDetector:
                   or {Source.WATCHLIST, Source.SEARCH, Source.MANUAL}.intersection(s.sources)]
         merged = merge_spans(shrunk)
         merged = suppress_d9_defined_labels(merged, labels, text=folded)
+        merged.extend(listed_beside_person(folded, merged))
         merged.extend(propagate(folded, merged, validated_people=validated_people))
         merged = suppress_d9_defined_labels(merged, labels, text=folded)
         merged = merge_spans(merged)

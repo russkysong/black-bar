@@ -328,3 +328,18 @@ def test_ner_organization_with_a_named_persons_exact_text_is_that_person():
     assert [s.category for s in retype_named_people(spans)] == [
         Category.PERSON, Category.PERSON, Category.ORG, Category.ORG,
     ]
+
+
+def test_ner_organization_ends_before_the_next_lines_field_label():
+    from redactor.detection.engine import _ner_org_before_field_label
+    from redactor.models import Source, TextSpan
+
+    def org(text, surface):
+        start = text.index(surface)
+        return _ner_org_before_field_label(text, TextSpan(
+            start=start, end=start + len(surface), text=surface,
+            category=Category.ORG, confidence=0.8, sources=[Source.NER])).text
+
+    assert org("Holders: Rowan Pryce\r\nOrganisation: Heron Ltd", "Rowan Pryce\r\nOrganisation") == "Rowan Pryce"
+    assert org("Origin | Rowan Pryce\nDestination | Heron", "Rowan Pryce\nDestination") == "Rowan Pryce"
+    assert org("Theodore Vossberg\nConsulting LLC", "Theodore Vossberg\nConsulting") == "Theodore Vossberg\nConsulting"

@@ -218,6 +218,18 @@ def propagate(text: str, spans: list[TextSpan], *, validated_people: set[str] | 
     return out
 
 
+def _ner_org_before_field_label(text: str, s: TextSpan) -> TextSpan:
+    """An NER-only organization that ran onto the next line's field label
+    ("Julian Banks\nOrganisation: ...") ends at its line break."""
+    if s.category is not Category.ORG or set(s.sources) != {Source.NER} or "\n" not in s.text:
+        return s
+    head, _, tail = s.text.partition("\n")
+    if not re.fullmatch(r"[A-Za-z]+", tail.strip()) or not re.match(r"[ \t]*[:|]", text[s.end:]):
+        return s
+    end = s.start + len(head.rstrip(" \t\r"))
+    return s.model_copy(update={"end": end, "text": text[s.start:end]})
+
+
 def retype_named_people(spans: list[TextSpan]) -> list[TextSpan]:
     """One surface, one type: an NER-only ORG whose exact text is a PERSON
     elsewhere in the same document, with no corporate word in it, is that person."""
@@ -490,6 +502,7 @@ class HybridDetector:
                   or not is_generic_korean_person_reference(folded, s.start, s.end)
                   or "".join(s.text.split()) in named_people
                   or {Source.WATCHLIST, Source.SEARCH, Source.MANUAL}.intersection(s.sources)]
+        shrunk = [_ner_org_before_field_label(folded, s) for s in shrunk]
         merged = merge_spans(shrunk)
         merged = suppress_d9_defined_labels(merged, labels, text=folded)
         merged.extend(listed_beside_person(folded, merged))

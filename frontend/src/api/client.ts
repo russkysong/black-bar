@@ -65,11 +65,32 @@ function hashParams(hash: string): URLSearchParams {
   return new URLSearchParams(hash.replace(/^#/, ''))
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+// The desktop shell passes its backend as bb_api. The app sends the session
+// token and document bytes to that address, so only a loopback http(s) URL
+// ending in the API path is accepted; anything else falls back to same-origin.
+function loopbackApiBase(value: string | null | undefined): string | null {
+  if (!value) return null
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  if (!LOOPBACK_HOSTS.has(url.hostname)) return null
+  if (url.username || url.password || url.search || url.hash) return null
+  const path = url.pathname.replace(/\/$/, '')
+  if (path !== DEFAULT_BASE) return null
+  return `${url.origin}${path}`
+}
+
 export function apiBase(search = currentSearch(), hash = currentHash()): string {
-  const configured = (
-    new URLSearchParams(search).get(API_PARAM) ?? hashParams(hash).get(API_PARAM)
-  )?.replace(/\/$/, '')
-  return configured || DEFAULT_BASE
+  const configured = loopbackApiBase(
+    new URLSearchParams(search).get(API_PARAM) ?? hashParams(hash).get(API_PARAM),
+  )
+  return configured ?? DEFAULT_BASE
 }
 
 export function backendUrl(url: string, base = apiBase()): string {

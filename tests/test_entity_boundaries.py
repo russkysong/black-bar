@@ -274,3 +274,17 @@ def test_korean_nouns_in_delivery_agency_and_instruction_prose_are_not_names():
         "명부에는 주주 및 임원의 이름을 적었다."
     )
     assert _detect(text, Category.PERSON) == []
+
+
+def test_everyday_word_first_names_need_person_context():
+    text = (
+        "Reviewer: Hunter Vale\nSupplier: Orrin Trading LLC\n"
+        "Counsel Austin Pell reviewed the draft.\n"
+        "Chase Morrow signed for the buyer.\n"
+    )
+    assert _detect(text, Category.PERSON) == ["Hunter Vale", "Austin Pell", "Chase Morrow"]
+
+
+def test_everyday_word_first_names_without_person_context_are_not_names():
+    text = "Reviewer: Annual Review\nThe route covers 40 Miles North.\nWitness: Jordan Valley\n"
+    assert _detect(text, Category.PERSON) == []

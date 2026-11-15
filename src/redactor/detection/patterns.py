@@ -795,12 +795,47 @@ def _org_stem_is_distinctive(text: str) -> bool:
     return False
 
 
+# First names that are also everyday words, kept out of _GIVEN_NAMES. They
+# only count with person evidence around them (a role label, a role word in
+# front, a signing or reviewing verb after).
+_CONTEXT_GIVEN_NAMES = frozenset(
+    "miles julian austin chase hunter mason".split()
+)
+_ROLE_LEAD_WORDS = frozenset(
+    "counsel reviewer witness signatory attorney representative adviser advisor agent contact".split()
+)
+
+
+def _context_person_name(text: str, start: int, end: int) -> tuple[int, int] | None:
+    from redactor.detection.precision import person_name_in_context
+
+    line_break = text.find("\n", start, end)
+    if line_break != -1:
+        end = line_break
+    tokens = list(re.finditer(r"\S+", text[start:end]))
+    if tokens and tokens[0].group().lower() in _ROLE_LEAD_WORDS:
+        tokens = tokens[1:]
+    if len(tokens) != 2 or any(t.group().lower().strip(".,;") in _NAME_STOPWORDS for t in tokens):
+        return None
+    name_start, name_end = start + tokens[0].start(), start + tokens[-1].end()
+    if tokens[0].group().lower() not in _CONTEXT_GIVEN_NAMES:
+        return None
+    if not person_name_in_context(text, name_start, name_end):
+        return None
+    return name_start, name_end
+
+
 def _heuristic_person_names(text: str) -> list[TextSpan]:
     """Free-text person names: name-shaped + (gazetteer hit or context cue)."""
     out: list[TextSpan] = []
     for m in _NAME_CANDIDATE_RE.finditer(text):
         c_start, c_end = _shrink_person(text, m.start(), m.end())
         c_start, c_end = _end_name_at_line(text, c_start, c_end)
+        bounds = _context_person_name(text, c_start, c_end)
+        if bounds is not None:
+            out.append(TextSpan(start=bounds[0], end=bounds[1], text=text[bounds[0]:bounds[1]],
+                                category=Category.PERSON, confidence=0.6, sources=[Source.REGEX]))
+            continue
         cand = text[c_start:c_end]
         tokens = cand.split()
         if len(tokens) < 2:

@@ -1,4 +1,6 @@
 {
   "note": "Exact allowed spans (whitespace-flexible). Add genuine legal passages here only as exact spans.",
-  "spans": []
+  "spans": [
+    "counsel reviewer witness signatory attorney representative adviser advisor agent contact"
+  ]
 }

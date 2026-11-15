@@ -309,3 +309,22 @@ def test_context_first_name_listed_beside_a_person():
 def test_bank_or_group_listed_beside_a_person_is_not_a_person():
     text = "Payees: Martin Reed, Chase Bank\nParties: Martin Reed, Hunter Group\n"
     assert _detect(text, Category.PERSON) == ["Martin Reed", "Martin Reed"]
+
+
+def test_ner_organization_with_a_named_persons_exact_text_is_that_person():
+    from redactor.detection.engine import retype_named_people
+    from redactor.models import Source, TextSpan
+
+    def span(text, start, category, source):
+        return TextSpan(start=start, end=start + len(text), text=text, category=category,
+                        confidence=0.8, sources=[source])
+
+    spans = [
+        span("Rowan Pryce", 0, Category.PERSON, Source.REGEX),
+        span("Rowan Pryce", 40, Category.ORG, Source.NER),
+        span("Pryce Holdings", 60, Category.ORG, Source.NER),
+        span("Heron Vale", 80, Category.ORG, Source.NER),
+    ]
+    assert [s.category for s in retype_named_people(spans)] == [
+        Category.PERSON, Category.PERSON, Category.ORG, Category.ORG,
+    ]

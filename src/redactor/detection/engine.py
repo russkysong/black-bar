@@ -218,6 +218,22 @@ def propagate(text: str, spans: list[TextSpan], *, validated_people: set[str] | 
     return out
 
 
+def retype_named_people(spans: list[TextSpan]) -> list[TextSpan]:
+    """One surface, one type: an NER-only ORG whose exact text is a PERSON
+    elsewhere in the same document, with no corporate word in it, is that person."""
+    from redactor.detection.patterns import _INSTITUTION_STEM_TAILS, _ORG_SUFFIX_WORDS
+
+    people = {s.text for s in spans if s.category is Category.PERSON}
+    org_words = _ORG_SUFFIX_WORDS | _INSTITUTION_STEM_TAILS
+    out = []
+    for s in spans:
+        if (s.category is Category.ORG and s.text in people and set(s.sources) == {Source.NER}
+                and not any(t.lower().strip(".,") in org_words for t in s.text.split())):
+            s = s.model_copy(update={"category": Category.PERSON})
+        out.append(s)
+    return out
+
+
 # A person listed right beside another person ("Julian Banks / Martin Brook",
 # "강지유 | Miles Shaw", "[Robin Chase] [Miles Shaw]"). Only first names held
 # back for needing context (_CONTEXT_GIVEN_NAMES) are taken this way.
@@ -480,6 +496,7 @@ class HybridDetector:
         merged.extend(propagate(folded, merged, validated_people=validated_people))
         merged = suppress_d9_defined_labels(merged, labels, text=folded)
         merged = merge_spans(merged)
+        merged = retype_named_people(merged)
         merged = calibrate_confidence(merged)
         from redactor.detection.entities import enrich_entities
         from redactor.detection.sensitivity import apply_combined_risk

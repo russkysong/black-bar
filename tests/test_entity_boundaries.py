@@ -352,3 +352,8 @@ def test_korean_suffix_company_before_period_or_locative_particle():
         "대금은 누리테크 주식회사로 지급한다.\n"
     )
     assert _detect(text, Category.ORG) == ["한빛상사 주식회사", "다온물산 주식회사", "누리테크 주식회사"]
+
+
+def test_korean_role_label_after_a_role_label_is_a_heading():
+    text = "계약당사자 대리인\n한빛상사 주식회사 — 표서준\n입회인 증인\n"
+    assert _detect(text, Category.PERSON) == ["표서준"]

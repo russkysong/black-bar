@@ -477,7 +477,7 @@ _DEFINED_ALIAS_RE = re.compile(
 _ROLE_PROSE_NOUNS = frozenset(
     {"선임", "해임", "사임", "취임", "퇴임", "연임", "변경", "교체", "임기", "명의", "직인", "유고"}
 )
-_LABELED_PERSON_SIMPLE_RE = re.compile(
+_PERSON_LABELS = (
     r"(?:성\s*명|이\s*름|성함|신청인|신청자|민원인|청구인|"
     r"기안자|결재자|검토자|보고자|보호자|대리인|참석자|"
     r"당사자|원고|피고|고소인|수신자|발신자|수신인|"
@@ -488,6 +488,11 @@ _LABELED_PERSON_SIMPLE_RE = re.compile(
     # Contract roles that name a signatory or counterparty.
     r"입회인|대표이사|사내이사|사외이사|매도인|매수인|양도인|양수인|"
     r"채권자|채무자|위임인|수임인|중재인|서명인|서명자|검수자|인수자|인도자)"
+)
+# A label followed by another label is a heading ("계약당사자 대리인"), not a name.
+_PERSON_LABEL_WORD_RE = re.compile(_PERSON_LABELS)
+_LABELED_PERSON_SIMPLE_RE = re.compile(
+    _PERSON_LABELS +
     r"(?:\s*[:：]\s*|[ \t]+)([가-힣]{2,4})"
     r"(?:에게|은|는|이|가|을|를|의|과|와)?"
     r"(?=,|\.|\s|:|$)"
@@ -935,6 +940,7 @@ class KoreanDetector:
                     or name in _KOREAN_ROLE_ALIASES
                     or name in _KOREAN_PERSON_COMMON_WORDS
                     or _trim_trailing_particles(name) in _ROLE_PROSE_NOUNS
+                    or _PERSON_LABEL_WORD_RE.fullmatch(_trim_trailing_particles(name))
                     or not _is_plausible_korean_person_surface(name)
                 ):
                     continue

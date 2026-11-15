@@ -245,3 +245,32 @@ def test_name_before_a_field_label_on_the_next_line_is_kept():
         "Contact: Declan Farrow\nWitness: Tessa Quill\nRecords agent: none\n"
     )
     assert _detect(text, Category.PERSON) == ["Rowan Pryce", "Declan Farrow", "Tessa Quill"]
+
+
+def test_korean_names_in_delivery_agency_and_instruction_prose():
+    text = (
+        "원본은 표서준 앞으로 송부하고 사본은 육하람 앞으로 보관한다.\n"
+        "자료는 마예린을 통하여 접수했다.\n"
+        "회사는 변지후를 감사인으로 선임한다.\n"
+        "도윤재는 한빛상사 주식회사를 대신하여 날인했다.\n"
+        "추나연이 한빛상사 주식회사의 지시에 따라 보관했다.\n"
+        "사본은 탁민준이 기하윤에게 넘겼다.\n"
+        "명부에는 편수아 및 석재민의 이름을 적었다."
+    )
+    assert sorted(_detect(text, Category.PERSON)) == sorted([
+        "표서준", "육하람", "마예린", "변지후", "도윤재", "추나연",
+        "탁민준", "기하윤", "편수아", "석재민",
+    ])
+
+
+def test_korean_nouns_in_delivery_agency_and_instruction_prose_are_not_names():
+    text = (
+        "원본은 본사 앞으로 송부한다.\n"
+        "자료는 대리인을 통하여 접수했다.\n"
+        "이사회는 대리인을 감사인으로 선임한다.\n"
+        "대표이사는 회사를 대신하여 날인했다.\n"
+        "담당자가 회사의 지시에 따라 보관했다.\n"
+        "사본은 담당자가 주주에게 넘겼다.\n"
+        "명부에는 주주 및 임원의 이름을 적었다."
+    )
+    assert _detect(text, Category.PERSON) == []

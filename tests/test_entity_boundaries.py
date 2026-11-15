@@ -357,3 +357,13 @@ def test_korean_suffix_company_before_period_or_locative_particle():
 def test_korean_role_label_after_a_role_label_is_a_heading():
     text = "계약당사자 대리인\n한빛상사 주식회사 — 표서준\n입회인 증인\n"
     assert _detect(text, Category.PERSON) == ["표서준"]
+
+
+def test_korean_name_before_possessive_document_noun():
+    text = "표서준의 자료를 접수했다.\n육하람의 확인서와 마예린의 증명서를 제출했다.\n"
+    assert _detect(text, Category.PERSON) == ["표서준", "육하람", "마예린"]
+
+
+def test_korean_noun_before_possessive_document_noun_is_not_a_name():
+    text = "회사의 자료를 접수했다.\n주주의 확인서와 감사인의 증명서를 제출했다.\n"
+    assert _detect(text, Category.PERSON) == []

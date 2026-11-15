@@ -438,7 +438,7 @@ _LEGAL_ORG_SUFFIX_RE = re.compile(
     r"(?<![가-힣A-Za-z0-9])"
     r"(([A-Za-z0-9·&.-]*[가-힣A-Za-z0-9·&.-]{1,20})\s*"
     r"(?:주식회사|유한회사|합자회사|합명회사|유한책임회사))"
-    r"(?=(?:과|와|은|는|이|가|을|를|의|,|\(|（|\"|'|\s|$))"
+    r"(?=(?:과|와|은|는|이|가|을|를|의|에|로|도|만|,|;|:|\.|\(|（|\)|）|\"|'|\s|$))"
 )
 # "(주)" / "㈜" are the forms trust agreements use instead of "주식회사".
 _LEGAL_ORG_ABBREV_RE = re.compile(

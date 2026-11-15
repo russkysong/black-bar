@@ -343,3 +343,12 @@ def test_ner_organization_ends_before_the_next_lines_field_label():
     assert org("Holders: Rowan Pryce\r\nOrganisation: Heron Ltd", "Rowan Pryce\r\nOrganisation") == "Rowan Pryce"
     assert org("Origin | Rowan Pryce\nDestination | Heron", "Rowan Pryce\nDestination") == "Rowan Pryce"
     assert org("Theodore Vossberg\nConsulting LLC", "Theodore Vossberg\nConsulting") == "Theodore Vossberg\nConsulting"
+
+
+def test_korean_suffix_company_before_period_or_locative_particle():
+    text = (
+        "The sender is 한빛상사 주식회사.\n"
+        "서류를 다온물산 주식회사에 제출했다.\n"
+        "대금은 누리테크 주식회사로 지급한다.\n"
+    )
+    assert _detect(text, Category.ORG) == ["한빛상사 주식회사", "다온물산 주식회사", "누리테크 주식회사"]

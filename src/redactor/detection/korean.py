@@ -519,7 +519,7 @@ _GIVEN_FINAL_SYLLABLES = _GIVEN_SYLLABLES - frozenset("가도은인의이서")
 _STANDALONE_KOREAN_NAME_RE = re.compile(
     r"(?:(?<=^)|(?<=[:：|,;/\[(])|(?<=[:：|,;/][ \t]))"
     r"([가-힣]{3,4})"
-    r"(?=[ \t]*(?:$|[,;|\])/]|\.(?:\s|$)))",
+    r"(?=[ \t]*(?:\r?$|[,;|\])/]|\.(?:\s|$)))",
     re.MULTILINE,
 )
 # The same name shape as one Hangul word inside an English sentence
@@ -547,7 +547,7 @@ _CONTEXT_KOREAN_NAME_RE = re.compile(
     r"|(?<![가-힣])([가-힣]{3,4})(?=[ \t]+및[ \t]+[^\n.]{1,20}?의[ \t]+(?:이름|서명|날인))"
 )
 _SIGNATURE_KOREAN_PERSON_RE = re.compile(r"(?m)^([가-힣]{3,4})[ \t]*\n([^\n]+)")
-_DASHED_KOREAN_PERSON_RE = re.compile(r"[—–-][ \t]+([가-힣]{3,4})(?=[ \t]*(?:\n|$))")
+_DASHED_KOREAN_PERSON_RE = re.compile(r"[—–-][ \t]+([가-힣]{3,4})(?=[ \t]*(?:\r?\n|$))")
 # Chat / transcript turn labels ("요병민: …") — 3–4 syllables, not form labels.
 _CHAT_SPEAKER_RE = re.compile(r"(?:(?<=\n)|^)([가-힣]{3,4})\s*:")
 _CHAT_SPEAKER_DENY = frozenset(

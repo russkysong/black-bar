@@ -288,3 +288,8 @@ def test_everyday_word_first_names_need_person_context():
 def test_everyday_word_first_names_without_person_context_are_not_names():
     text = "Reviewer: Annual Review\nThe route covers 40 Miles North.\nWitness: Jordan Valley\n"
     assert _detect(text, Category.PERSON) == []
+
+
+def test_standalone_korean_names_on_windows_line_endings():
+    text = "발신 | 표서준\r\n수신 | 육하람\r\n명부\r\n마예린, 변지후\r\n"
+    assert _detect(text, Category.PERSON) == ["표서준", "육하람", "마예린", "변지후"]

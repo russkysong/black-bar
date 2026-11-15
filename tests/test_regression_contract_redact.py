@@ -38,7 +38,6 @@ CASES = ["contract_en_ko", "contract_ko_en"]
 
 # Surfaces that still extracted from these exports before 66056da.
 PRE_FIX_LEAKS = [
-    "마케팅법",
     "상업적",
     "EMA",
     "PHI",
@@ -46,6 +45,10 @@ PRE_FIX_LEAKS = [
     "WORK ORDER",
     "CLIENT",
 ]
+# "마케팅법" is the statute name in '약물 마케팅법 ("PDMA")'. It was accepted
+# only as a false person proposal, which detection no longer makes, so it is
+# checked when an accepted proposal covers it: then it must still be destroyed.
+IF_ACCEPTED_LEAKS = ["마케팅법"]
 
 _WS = re.compile(r"\s+")
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -107,6 +110,8 @@ def test_contract_headless_redact_exports_without_leaks(stem, tmp_path, monkeypa
                    and Source.WATCHLIST in p.span.sources
                    and p.status.value == "accepted" for p in selected)
         seen["mode"] = kwargs.get("mode")
+        seen["accepted"] = [_norm(p.span.text) for p in selected
+                            if p.span and p.status.value == "accepted"]
         try:
             result = real_export(*args, **kwargs)
         except service.ExportRefused as exc:
@@ -154,7 +159,10 @@ def test_contract_headless_redact_exports_without_leaks(stem, tmp_path, monkeypa
     source_text = _ooxml_text(src)
     censored_text = _ooxml_text(censored)
     survivors: list[str] = []
-    for needle in PRE_FIX_LEAKS:
+    accepted_surfaces = seen.get("accepted", [])
+    checked = PRE_FIX_LEAKS + [n for n in IF_ACCEPTED_LEAKS
+                               if any(_norm(n) in surface for surface in accepted_surfaces)]
+    for needle in checked:
         # The check means nothing unless the input really contains the surface.
         assert _norm(needle) in source_text, f"fixture lacks {needle!r}"
         for path in (out_pdf, censored):

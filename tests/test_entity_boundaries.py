@@ -434,3 +434,119 @@ def test_spaced_hangul_noun_phrase_is_not_a_person_candidate():
     assert not is_korean_entity_candidate("성과배분 산정방법", Category.PERSON)
     assert not is_korean_entity_candidate("계약해지 손해배상", Category.PERSON)
     assert is_korean_entity_candidate("알렉산더 모건", Category.PERSON)
+
+
+def test_unit_without_comma_and_city_line_without_comma():
+    text = (
+        "Heron Ltd\n12 W Alder St Suite 300\nDayton, Ohio 45402\nAttention: CEO\n"
+        "Rowan Pryce\n\n610 Birch Hollow Lane Unit 2C\n\nAllentown PA 18101\n"
+        "C/O Office\n\n44 Quarry Oaks Circle – Suite 210\n\nRaleigh NC 27601\n"
+        "Address: 7 Marina Boulevard #21-05, Harbour Point, Singapore 018989; Telephone\n"
+    )
+    assert _detect(text, Category.ADDRESS) == [
+        "12 W Alder St Suite 300\nDayton, Ohio 45402",
+        "610 Birch Hollow Lane Unit 2C\n\nAllentown PA 18101",
+        "44 Quarry Oaks Circle – Suite 210\n\nRaleigh NC 27601",
+        "7 Marina Boulevard #21-05, Harbour Point, Singapore 018989",
+    ]
+
+
+def test_typeless_street_with_suite_is_anchored_by_its_city_line():
+    text = "Heron Ltd\n\n7710 Camino Real, Suite 410\n\nFresno, CA 93721\n\nAttention: CEO\n"
+    assert _detect(text, Category.ADDRESS) == ["7710 Camino Real, Suite 410\n\nFresno, CA 93721"]
+
+
+def test_dictionary_words_after_a_name_cue_are_a_form_heading():
+    text = "Print Name\t \tSocial Security Number\nBy: Nam Jae Woo\n"
+    assert _detect(text, Category.PERSON) == ["Nam Jae Woo"]
+
+
+def test_roman_numeral_list_item_is_not_a_case_caption():
+    text = "iv. The orders are all Final.\nv. No party shall pay costs.\nHolloway v. Brightmere Capital LLC\n"
+    people = _detect(text, Category.PERSON)
+    assert "Final." not in people and "No" not in people
+
+
+def test_company_defined_short_name_is_the_company_not_a_person():
+    text = (
+        "Marlow Pryce & Associates, Inc. (\"Marlow Pryce\") and the Office of Fair Trading (the \"OFT\") agree. "
+        "Marlow Pryce shall pay. The OFT may audit Marlow Pryce."
+    )
+    assert _detect(text, Category.PERSON) == []
+
+
+def test_street_and_parish_names_are_not_people():
+    from redactor.detection.engine import drop_place_people
+    from redactor.models import Source, TextSpan
+
+    def person(surface, source):
+        return TextSpan(start=0, end=len(surface), text=surface, category=Category.PERSON,
+                        confidence=0.8, sources=[source])
+
+    kept = drop_place_people([person("Orchard Way", Source.NER), person("Saint Ives Parish", Source.NER),
+                              person("Rowan Way", Source.REGEX), person("Rowan Pryce", Source.NER)])
+    assert [s.text for s in kept] == ["Rowan Way", "Rowan Pryce"]
+
+
+def test_signature_row_with_two_names_is_two_people():
+    text = (
+        "By:\t/s/ Rowan Pryce\t \tDeclan Farrow\nName:\tRowan Pryce\t \tDeclan Farrow\n"
+        "Attn: Tessa Quill\nTelecopy No: 973-555-0100\n"
+    )
+    people = _detect(text, Category.PERSON)
+    assert all("\t" not in p and "\n" not in p for p in people)
+    assert {"Rowan Pryce", "Declan Farrow", "Tessa Quill"} <= set(people)
+
+
+def test_names_joined_by_ampersand_are_a_firm():
+    from redactor.detection.engine import retype_named_people
+    from redactor.models import Source, TextSpan
+
+    span = TextSpan(start=0, end=24, text="Rowan Pryce & Associates", category=Category.PERSON,
+                    confidence=0.8, sources=[Source.NER])
+    assert retype_named_people([span])[0].category is Category.ORG
+
+
+def test_topic_marked_noun_before_a_title_is_not_a_name():
+    text = "회사는 변호사를 감사인으로 선임한다.\n본사는 회계사 사무실에 있다.\n표서준 변호사가 검토했다.\n"
+    assert _detect(text, Category.PERSON) == ["표서준"]
+
+
+def test_cue_before_a_place_or_building_is_not_a_name():
+    assert _detect("Contact: Mason Street Office\nContact: Rose Garden Hotel\n", Category.PERSON) == []
+
+
+def test_model_proposals_that_restate_defined_terms_are_noise():
+    from redactor.detection.gliner import _defined_term_noise, _defined_term_words
+
+    text = 'Heron Ltd (the "Company") and Rowan Pryce (the "Consultant"); each "Group Company"; a "Company Indemnitee".'
+    defined = _defined_term_words(text)
+    for surface in ["Company and Consultant", "Company Indemnitee", "Company or a Group Company",
+                    "Group Companies", "corporation or other entity", "ㅇㅇㅇ", "디자인 수요자"]:
+        assert _defined_term_noise(surface, defined), surface
+    for surface in ["Rowan Pryce", "Heron Ltd", "알렉산더 모건", "남궁 민수"]:
+        assert not _defined_term_noise(surface, defined), surface
+
+
+def test_korean_defined_figure_is_not_a_person_alias():
+    text = '검사의 방법 및 시기, 대금(이하 "하도급대금"이라 한다)을 정한다. 하도급대금은 매월 지급한다.\n'
+    assert _detect(text, Category.PERSON) == []
+
+
+def test_four_syllable_korean_noun_is_not_a_name():
+    from redactor.detection.korean import is_korean_entity_candidate
+
+    for noun in ("지체일수", "기성부분", "조정요건"):
+        assert not is_korean_entity_candidate(noun, Category.PERSON), noun
+    assert is_korean_entity_candidate("남궁민수", Category.PERSON)
+    assert is_korean_entity_candidate("제갈도현", Category.PERSON)
+
+
+def test_korean_form_labels_and_checkbox_marks_are_not_names():
+    text = (
+        "※ 개인사업자의\n\t경우 대표자 인감\n상호명 대표자명\n"
+        "※ 신청내용에 O or V 표시해 주십시오\n"
+        "대표자\n\t: \n\n\t\n\n\t계약 상대자\n"
+        "대표자: 표서준\n"
+    )
+    assert _detect(text, Category.PERSON) == ["표서준"]

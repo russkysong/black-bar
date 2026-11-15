@@ -230,15 +230,95 @@ def _ner_org_before_field_label(text: str, s: TextSpan) -> TextSpan:
     return s.model_copy(update={"end": end, "text": text[s.start:end]})
 
 
+def split_people_at_breaks(text: str, spans: list[TextSpan]) -> list[TextSpan]:
+    """A signature table puts two names on one row ("Joseph Visconti⇥ ⇥Michael
+    Dickerson") or a label under a name ("Trecia Canty\nTelecopy No"). A person
+    crossing a tab or line break is split there. Every part stays except one
+    holding a field label or stopword ("Telecopy No"), so a name that appears
+    only in such a row is never dropped."""
+    from redactor.detection.patterns import _NAME_STOPWORDS
+
+    labels = _NAME_STOPWORDS | {"telecopy", "telecopier", "facsimile", "fax", "phone", "telephone",
+                                "tel", "email", "e-mail", "no", "number", "address", "date"}
+    out: list[TextSpan] = []
+    for s in spans:
+        if s.category is not Category.PERSON or not re.search(r"[\t\n]", s.text):
+            out.append(s)
+            continue
+        parts = [(s.start + m.start(), s.start + m.end()) for m in re.finditer(r"[^\t\n]+", s.text)]
+        parts = [(a + len(text[a:b]) - len(text[a:b].lstrip()), b - (len(text[a:b]) - len(text[a:b].rstrip())))
+                 for a, b in parts if text[a:b].strip()]
+        # A wrapped name ("Gita\r\nGi") stays whole: a line break splits only
+        # when every part is itself a full name.
+        if "\t" not in s.text and any(len(text[a:b].split()) < 2 for a, b in parts):
+            out.append(s)
+            continue
+        for i, (a, b) in enumerate(parts):
+            if i == 0 or not any(t.lower().strip(".,:") in labels for t in text[a:b].split()):
+                out.append(s.model_copy(update={"start": a, "end": b, "text": text[a:b]}))
+    return out
+
+
+_STREET_OR_PLACE_TAILS = frozenset(
+    "street st avenue ave road rd boulevard blvd drive dr lane ln way parkway pkwy "
+    "place pl court ct circle cir terrace plaza highway hwy parish county township".split()
+)
+
+
+def drop_place_people(spans: list[TextSpan]) -> list[TextSpan]:
+    """A model or propagated "person" ending in a street or place word is a
+    place ("Peterson Way", "Saint Bernard Parish", "Cir")."""
+    out = []
+    for s in spans:
+        if (s.category is Category.PERSON
+                and set(s.sources) <= {Source.NER, Source.PROPAGATION}
+                and s.text.split()
+                and s.text.split()[-1].lower().strip(".,") in _STREET_OR_PLACE_TAILS):
+            continue
+        out.append(s)
+    return out
+
+
+_QUOTED_ALIAS_RE = re.compile(r"\(\s*(?:the\s+)?[“\"]([^”\"\n]{2,40})[”\"]\s*\)")
+
+
+def retype_organization_aliases(text: str, spans: list[TextSpan]) -> list[TextSpan]:
+    """A short name a company defines for itself ("Raymond James & Associates,
+    Inc. (\"Raymond James\")", "Securities and Exchange Commission (the \"SEC\")")
+    is that organization wherever it appears, not a person."""
+    aliases: set[str] = set()
+    for m in _QUOTED_ALIAS_RE.finditer(text):
+        alias = m.group(1).strip()
+        before = [s for s in spans if s.end <= m.start() and m.start() - s.end <= 150
+                  and s.category in (Category.PERSON, Category.ORG)]
+        nearest = max(before, key=lambda s: s.end, default=None)
+        words = re.findall(r"[A-Z][a-z]+", text[max(0, m.start() - 80):m.start()])
+        initials = "".join(w[0] for w in words)
+        if (nearest is not None and nearest.category is Category.ORG) or (
+                re.fullmatch(r"[A-Z]{2,6}", alias) and alias in initials):
+            aliases.add(alias)
+    if not aliases:
+        return spans
+    out = []
+    for s in spans:
+        if s.category is Category.PERSON and (s.text in aliases or s.text.rstrip("s") in aliases):
+            s = s.model_copy(update={"category": Category.ORG})
+        out.append(s)
+    return out
+
+
 def retype_named_people(spans: list[TextSpan]) -> list[TextSpan]:
     """One surface, one type: an NER-only ORG whose exact text is a PERSON
     elsewhere in the same document, with no corporate word in it, is that person."""
     from redactor.detection.patterns import _INSTITUTION_STEM_TAILS, _ORG_SUFFIX_WORDS
 
-    people = {s.text for s in spans if s.category is Category.PERSON}
+    people = {s.text for s in spans if s.category is Category.PERSON and not re.search(r"\s[&+]\s", s.text)}
     org_words = _ORG_SUFFIX_WORDS | _INSTITUTION_STEM_TAILS
     out = []
     for s in spans:
+        # Names joined by "&" or "+" are a firm ("Estopinal & Associates").
+        if s.category is Category.PERSON and re.search(r"\s[&+]\s", s.text):
+            s = s.model_copy(update={"category": Category.ORG})
         if (s.category is Category.ORG and s.text in people and set(s.sources) == {Source.NER}
                 and not any(t.lower().strip(".,") in org_words for t in s.text.split())):
             s = s.model_copy(update={"category": Category.PERSON})
@@ -508,8 +588,10 @@ class HybridDetector:
         merged.extend(listed_beside_person(folded, merged))
         merged.extend(propagate(folded, merged, validated_people=validated_people))
         merged = suppress_d9_defined_labels(merged, labels, text=folded)
-        merged = merge_spans(merged)
+        merged = merge_spans(split_people_at_breaks(folded, merged))
         merged = retype_named_people(merged)
+        merged = retype_organization_aliases(folded, merged)
+        merged = drop_place_people(merged)
         merged = calibrate_confidence(merged)
         from redactor.detection.entities import enrich_entities
         from redactor.detection.sensitivity import apply_combined_risk

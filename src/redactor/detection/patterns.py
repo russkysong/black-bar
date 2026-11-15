@@ -88,16 +88,21 @@ _UK_COUNTRY = rf"(?:,{_WS}*(?:United{_WS}+Kingdom|UK|England|Scotland|Wales)(?![
 # line that has no street-type word ("3114 Pittsburg\nHouston, Texas 77005").
 _LINE_GAP = r"[ \t]*\r?\n\s{0,12}?"
 _US_CITY_LINE = (
-    r"[A-Z][A-Za-z.-]*(?:[ \t]+[A-Z][A-Za-z.-]*){0,2},[ \t]*"
-    r"(?:[A-Z]{2}|[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)?)[ \t]+\d{5}(?:-\d{4})?(?!\d)"
+    r"[A-Z][A-Za-z.-]*(?:[ \t]+[A-Z][A-Za-z.-]*){0,2}"
+    # The comma may be left out before a two-letter state ("Cary NC 27511").
+    r"(?:,[ \t]*(?:[A-Z]{2}|[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)?)|[ \t]+[A-Z]{2})"
+    r"[ \t]+\d{5}(?:-\d{4})?(?!\d)"
 )
+# A unit right after the street, with no comma ("80 E Rich St Suite 500",
+# "201 Shannon Oaks Circle – Suite 105", "9 Temasek Boulevard #16-04").
+_TRAILING_UNIT = rf"(?:(?:[ \t]+|[ \t]*[–-][ \t]*){_UNIT})?"
 # A postal code is whole: five digits (US), six (Singapore, China, India),
 # or ZIP+4 — never cut inside a longer number ("670165" is not "67016").
 _POSTAL_DIGITS = r"\d{5}(?:\d|-\d{4})?(?!\d)"
 _ADDRESS = (
-    rf"(?:{_UNIT},{_WS}*)?(?:{_STREET_LINE}|{_PO_BOX}){_CITY_TAIL}"
+    rf"(?:{_UNIT},{_WS}*)?(?:{_STREET_LINE}{_TRAILING_UNIT}|{_PO_BOX}){_CITY_TAIL}"
     rf"(?:\.?{_LINE_GAP}{_US_CITY_LINE}{_US_COUNTRY}?|(?:{_WS}+{_POSTAL_DIGITS}{_US_COUNTRY}?)?)"
-    rf"|(?!(?:19|20)\d\d\b)\d{{1,5}}(?:[ \t]+[A-Z][A-Za-z]*){{1,3}}{_LINE_GAP}{_US_CITY_LINE}{_US_COUNTRY}?"
+    rf"|(?!(?:19|20)\d\d\b)\d{{1,5}}(?:[ \t]+[A-Z][A-Za-z]*){{1,3}}(?:,?[ \t]+{_UNIT})?{_LINE_GAP}{_US_CITY_LINE}{_US_COUNTRY}?"
 )
 
 # Romanized Korean road addresses need a country anchor, not an English street type.
@@ -840,6 +845,16 @@ def _context_person_name(text: str, start: int, end: int) -> tuple[int, int] | N
     return name_start, name_end
 
 
+_PLACE_WORD_RE = re.compile(rf"(?:{_STREET})|Office|Hotel|Building|Tower|Center|Centre|Hall")
+
+
+def _names_a_place(surface: str) -> bool:
+    """"Mason Street Office", "Rose Garden Hotel": a street or building word
+    makes a name-shaped phrase a place, whatever its first word is."""
+    tokens = [t.strip(".,") for t in surface.split()]
+    return len(tokens) >= 2 and any(_PLACE_WORD_RE.fullmatch(t) for t in tokens[1:])
+
+
 def _heuristic_person_names(text: str) -> list[TextSpan]:
     """Free-text person names: name-shaped + (gazetteer hit or context cue)."""
     out: list[TextSpan] = []
@@ -872,6 +887,16 @@ def _heuristic_person_names(text: str) -> list[TextSpan]:
         )
         if not (strong or cue):
             continue
+        # A cue alone does not make dictionary words a name: a form's
+        # "Print Name … Social Security Number" is a column heading. Short
+        # romanized syllables ("Nam Min Woo") are left to the cue.
+        if _names_a_place(cand):
+            continue
+        if not strong and any(len(t.strip(".,")) > 4 for t in tokens):
+            from redactor.detection.precision import looks_distinctive
+
+            if not looks_distinctive(cand):
+                continue
         out.append(
             TextSpan(
                 start=c_start,
@@ -932,7 +957,8 @@ class PatternDetector:
                     text, start, end
                 ):
                     continue
-                if rule.category is Category.PERSON and _is_stopword_name(text[start:end]):
+                if rule.category is Category.PERSON and (
+                        _is_stopword_name(text[start:end]) or _names_a_place(text[start:end])):
                     continue
                 if rule.category is Category.ORG and _is_det_alias(text, start, end):
                     continue

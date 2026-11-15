@@ -112,6 +112,33 @@ def _chunks(text: str, max_words: int = 384, word_splitter=None) -> list[tuple[i
     return out
 
 
+_DEFINED_TERM_RE = re.compile(r"[“\"]([A-Z][A-Za-z]*(?:[ \t]+[A-Z][A-Za-z]*){0,4})[”\"]")
+_CONNECTORS = frozenset("and or of the a an its any other each such".split())
+
+
+def _defined_term_words(text: str) -> frozenset[str]:
+    """Words of the document's own quoted defined terms (the "Company", the
+    "Consultant", a "Group Company")."""
+    return frozenset(w.lower() for m in _DEFINED_TERM_RE.finditer(text) for w in m.group(1).split())
+
+
+def _defined_term_noise(surface: str, defined: frozenset[str]) -> bool:
+    """A model proposal that only restates the contract's roles or placeholders."""
+    if re.fullmatch(r"[ㄱ-ㅎㅏ-ㅣ\s]+", surface):
+        return True  # "ㅇㅇㅇ" placeholder
+    tokens = surface.split()
+    if _has_hangul(surface):
+        # "디자인 수요자": the last word is a role noun (…자 / …인), not a given name.
+        return len(tokens) >= 2 and len(tokens[-1]) >= 3 and tokens[-1][-1] in "자인"
+    words = [t.strip(".,;:()“”\"'’").lower() for t in tokens]
+    words = [w for w in words if w]
+    if not words or not any(t[:1].isupper() for t in tokens):
+        return bool(words)  # "corporation or other entity"
+    content = [w for w in words if w not in _CONNECTORS]
+    return bool(content) and all(w in defined or w.rstrip("s") in defined or w[:-3] + "y" in defined
+                                 for w in content)
+
+
 def _has_hangul(surface: str) -> bool:
     return any("가" <= ch <= "힣" for ch in surface)
 
@@ -216,6 +243,7 @@ class GlinerDetector:
         )
 
         model = self._ensure_model()
+        defined = _defined_term_words(text)
         out: list[TextSpan] = []
         seen: set[tuple[int, int, str]] = set()
         labels = self.labels
@@ -249,7 +277,13 @@ class GlinerDetector:
                 start, end = trim_korean_entity(text, start, end, category)
                 if start >= end:
                     continue
+            if category is Category.PERSON and text.startswith("/s/", start):
+                start += 3
+                while start < end and text[start] in " \t":
+                    start += 1
             surface = text[start:end]
+            if category in _NAMEISH and _defined_term_noise(surface, defined):
+                continue
             if category is Category.ADDRESS:
                 words = re.findall(r"\w+", surface.casefold())
                 if (not words or all(word in _ADDRESS_LABEL_WORDS for word in words)

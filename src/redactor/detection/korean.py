@@ -133,6 +133,10 @@ def _trim_titled_person_candidate(
         chosen = chosen[-1:]
     new_start = start + chosen[0].start()
     new_end = start + chosen[-1].end()
+    # "회사는 변호사를 …": a topic/object-marked noun before a title is the
+    # clause's subject, not the titled person's name.
+    if re.search(r"(?:는|를)$", text[new_start:new_end]) and len(''.join(text[new_start:new_end].split())) <= 3:
+        return None
     # A legal entity's representative is not a person named by its possessive noun.
     if (text[new_start:new_end].endswith('의')
             and ''.join(text[new_start:new_end - 1].split())
@@ -268,6 +272,10 @@ def is_korean_entity_candidate(text: str, category: Category, *, person_context:
                 and all(len(token) >= 4 for token in tokens)):
             # Two long Hangul words are a noun phrase the model read as a
             # person ("성과배분 산정방법"); names keep a short part ("알렉산더 모건").
+            return False
+        # A four-syllable name has a two-syllable surname ("남궁민수"); with a
+        # one-syllable "surname" it is a noun ("지체일수", "기성부분").
+        if len(tokens) == 1 and len(surface) == 4 and surface[:2] not in _COMPOUND_SURNAMES:
             return False
         return len(tokens) >= 2 or (
             len(surface) <= 4
@@ -498,7 +506,7 @@ _PERSON_LABELS = (
 _PERSON_LABEL_WORD_RE = re.compile(_PERSON_LABELS)
 _LABELED_PERSON_SIMPLE_RE = re.compile(
     _PERSON_LABELS +
-    r"(?:\s*[:：]\s*|[ \t]+)([가-힣]{2,4})"
+    r"(?:\s*[:：][ \t]*(?:\r?\n[ \t]*)?|[ \t]+)([가-힣]{2,4})"
     r"(?:에게|은|는|이|가|을|를|의|과|와)?"
     r"(?=,|\.|\s|:|$)"
 )
@@ -542,7 +550,8 @@ _STANDALONE_KOREAN_NAME_RE = re.compile(
 # The same name shape as one Hangul word inside an English sentence
 # ("appoints 표서준 as secretary").
 _EMBEDDED_KOREAN_NAME_RE = re.compile(
-    r"(?:(?<=[A-Za-z][ \t])|(?<=[A-Za-z][.,;:][ \t]))([가-힣]{3,4})(?![가-힣])"
+    # After an English word, not a one-letter checkbox mark ("O or V 표시해").
+    r"(?:(?<=[A-Za-z]{2}[ \t])|(?<=[A-Za-z]{2}[.,;:][ \t]))([가-힣]{3,4})(?![가-힣])"
     r"|(?<![가-힣])([가-힣]{3,4})(?=[ \t]+[A-Za-z])"
 )
 # The same name shape in prose, only where the grammar points at a person:
@@ -606,11 +615,17 @@ _BILINGUAL_PERSON_RE = re.compile(
 )
 _LABELED_PERSON_RE = re.compile(
     rf"(?:수상후보자|후보자|성\s*명)(?:\s*[:：]\s*|\s+)({_KOREAN_NAME})"
-    rf"|(?:이름|대표자|담당자|작성자)\s*[:：]\s*({_KOREAN_NAME})"
+    # The value sits on the label's line or the next one, never past a blank line.
+    rf"|(?:이름|대표자|담당자|작성자)[ \t]*[:：][ \t]*(?:\r?\n[ \t]*)?({_KOREAN_NAME})"
+)
+# Titles and professions ("변호사가 검토했다" names no one).
+_KOREAN_TITLE_WORDS = frozenset(
+    "교수님 교수 여사 사모님 변호사 회장 대표 이사장 판사 목사 박사 검사 세무사 회계사 법무사 변리사 노무사".split()
 )
 _TITLED_PERSON_RE = re.compile(
     rf"(?<![가-힣])({_KOREAN_NAME})[ \t]*"
-    rf"(?=교수님|교수|여사|사모님|변호사|회장|대표|이사장|판사|목사|박사|씨)"
+    # "대표자" is the representative field label, not the title "대표".
+    rf"(?=교수님|교수|여사|사모님|변호사|회장|대표(?!자)|이사장|판사|목사|박사|씨)"
 )
 _RELATION_PERSON_RE = re.compile(
     rf"(?:아내|남편|딸|아들|배우자|부친|모친|자녀)\s+"
@@ -914,7 +929,7 @@ class KoreanDetector:
             if (
                 not entity_is_org
                 and not latin_name
-                and not _is_plausible_korean_person_surface(entity)
+                and not (_is_plausible_korean_person_surface(entity) and _korean_full_name_shape(entity))
             ):
                 continue
             category = Category.ORG if entity_is_org else Category.PERSON
@@ -976,6 +991,7 @@ class KoreanDetector:
             for match in pattern.finditer(text):
                 name = match.group(1)
                 if (name in _CHAT_SPEAKER_DENY or name.endswith(_CHAT_SPEAKER_FORM_SUFFIXES)
+                        or name in _KOREAN_TITLE_WORDS or _PERSON_LABEL_WORD_RE.fullmatch(name)
                         or not is_korean_entity_candidate(name, Category.PERSON, person_context=True)
                         or any(a <= match.start(1) < b for a, b in org_ranges)):
                     continue

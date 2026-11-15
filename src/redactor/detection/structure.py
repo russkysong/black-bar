@@ -73,7 +73,9 @@ _ORG_SUFFIX_RE = re.compile(rf"(?:{_ORG_SUFFIX}|{_ORG_WEAK_SUFFIX})\.?$")
 
 # Case caption: "Delgado-Marsh v. Quarry Bend Development LLC" — both sides
 # are parties (the caption names the client/adversary, not public law).
-_CAPTION_RE = re.compile(rf"\b({_PARTY}){_WS}+vs?\.{_WS}+({_PARTY})")
+# "v." opens a caption only on the same line: at a line start it is a
+# roman-numeral list item ("…are all Final.\nv. No attorneys …").
+_CAPTION_RE = re.compile(rf"\b({_PARTY})[ \t]+vs?\.{_WS}+({_PARTY})")
 
 # A quoted ALL-CAPS defined initialism ('("KLP")') is a coined party name even
 # when an address between the entity and the parenthetical keeps _ALIAS_RE

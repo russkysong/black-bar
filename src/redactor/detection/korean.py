@@ -38,7 +38,7 @@ _KOREAN_PERSON_COMMON_WORDS = frozenset(
     {
         "임산부", "문화적", "임원진", "경영진", "이사진", "연구진", "주주", "주민", "전원", "정원",
         "우선주", "조정안", "연수원", "유지율", "정지선",
-        "이사회", "위원회", "주주총회", "감사위원회", "임신", "성장하여", "이력서", "성별", "이민", "임심중", "강의",
+        "이사회", "위원회", "상호간", "쌍방간", "주주총회", "감사위원회", "임신", "성장하여", "이력서", "성별", "이민", "임심중", "강의",
         "정부", "가족", "부부", "자녀", "아내", "남편", "아들", "딸", "현재", "후보자",
         "수상후보자", "추천서", "공적조서", "서식", "서류", "성명", "생년월일", "직위", "소속",
         "주소", "전화번호", "교수", "교수님", "여사", "사모님", "대표", "이사장", "센터",
@@ -263,6 +263,11 @@ def is_korean_entity_candidate(text: str, category: Category, *, person_context:
         if surface in _KOREAN_GENERIC_ORGS:
             return False
         if surface in _KOREAN_ROLE_ALIASES or _trim_trailing_particles(surface) in _KOREAN_ROLE_ALIASES:
+            return False
+        if (len(tokens) >= 2 and re.fullmatch(r"[가-힣 \t]+", surface)
+                and all(len(token) >= 4 for token in tokens)):
+            # Two long Hangul words are a noun phrase the model read as a
+            # person ("성과배분 산정방법"); names keep a short part ("알렉산더 모건").
             return False
         return len(tokens) >= 2 or (
             len(surface) <= 4
@@ -521,6 +526,13 @@ _GIVEN_SYLLABLES = frozenset(
     "재정주준지진찬채태하한해혁현형혜호환후훈희늘"
 )
 _GIVEN_FINAL_SYLLABLES = _GIVEN_SYLLABLES - frozenset("가도은인의이서")
+
+
+def _korean_full_name_shape(name: str) -> bool:
+    """Surname plus a two-syllable given name: what a label without a colon
+    ("입회인 표서준", not "당사자 일방") must be followed by."""
+    given = name[2:] if name[:2] in _COMPOUND_SURNAMES else name[1:]
+    return len(given) == 2 and (name[:2] in _COMPOUND_SURNAMES or name[0] in _KOREAN_SURNAMES)
 _STANDALONE_KOREAN_NAME_RE = re.compile(
     r"(?:(?<=^)|(?<=[:：|,;/\[(])|(?<=[:：|,;/][ \t]))"
     r"([가-힣]{3,4})"
@@ -942,6 +954,9 @@ class KoreanDetector:
                     or _trim_trailing_particles(name) in _ROLE_PROSE_NOUNS
                     or _PERSON_LABEL_WORD_RE.fullmatch(_trim_trailing_particles(name))
                     or not _is_plausible_korean_person_surface(name)
+                    or (pattern is _LABELED_PERSON_SIMPLE_RE
+                        and not re.search(r"[:：]", text[match.start():match.start(1)])
+                        and not _korean_full_name_shape(name))
                 ):
                     continue
                 if any(a <= start and end <= b for a, b in org_ranges):

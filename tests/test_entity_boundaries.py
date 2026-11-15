@@ -367,3 +367,70 @@ def test_korean_name_before_possessive_document_noun():
 def test_korean_noun_before_possessive_document_noun_is_not_a_name():
     text = "회사의 자료를 접수했다.\n주주의 확인서와 감사인의 증명서를 제출했다.\n"
     assert _detect(text, Category.PERSON) == []
+
+
+def test_postal_code_is_never_cut_inside_a_longer_number():
+    text = "located at 42 Harbor Road, Unit 02-15, Singapore 489321 (the Consultant)."
+    assert _detect(text, Category.ADDRESS) == ["42 Harbor Road, Unit 02-15, Singapore 489321"]
+
+
+def test_us_city_line_below_the_street_line_is_part_of_the_address():
+    text = (
+        "Heron Vale LLC\n\n4410 W. Elm Creek Parkway North, Suite 210\n\nTulsa, Oklahoma 74103\n\n"
+        "Attention: Legal\n\t  \t    77 Quarry Street\n\n\t  \t    Fresno, CA 93721\n"
+    )
+    assert _detect(text, Category.ADDRESS) == [
+        "4410 W. Elm Creek Parkway North, Suite 210\n\nTulsa, Oklahoma 74103",
+        "77 Quarry Street\n\n\t  \t    Fresno, CA 93721",
+    ]
+
+
+def test_street_without_type_word_is_anchored_by_its_city_line():
+    text = "Notices to Consultant:\n\nRowan Pryce\n\n518 Larkmoor\n\nDenver, Colorado  80203\n"
+    assert _detect(text, Category.ADDRESS) == ["518 Larkmoor\n\nDenver, Colorado  80203"]
+
+
+def test_year_heading_above_a_city_line_is_not_a_street():
+    assert _detect("The 2026 Amendment\nDenver, Colorado 80203\n", Category.ADDRESS) == []
+
+
+def test_korean_prose_after_a_role_label_without_colon_is_not_a_name():
+    text = (
+        "계약당사자 상호간의 권리와 의무를 정한다.\n"
+        "당사자 일방이 파산한 경우 해지할 수 있다.\n"
+        "입회인 표서준이 확인했다.\n"
+        "당사자: 육하람\n"
+    )
+    assert _detect(text, Category.PERSON) == ["표서준", "육하람"]
+
+
+def test_amount_and_date_table_cells_are_not_a_phone_number():
+    text = "선 급 금\n\n\t\n\n\\25,000,000\n\n\t\n\n2024.03.15\n\n\t\n\n현금\n"
+    assert _detect(text, Category.PHONE) == []
+
+
+def test_phone_numbers_still_found_after_the_blank_line_rule():
+    text = "Phone: (212) 555-0147; Fax: 212-555-0198\n전화 02-3456-7890\n"
+    assert _detect(text, Category.PHONE) == ["(212) 555-0147", "212-555-0198", "02-3456-7890"]
+
+
+def test_abbreviated_street_type_with_period_keeps_its_city_line():
+    text = "If to the Consultant:\nRowan Pryce\n88 Alder Pines Blvd.\nCoral Gables, FL 33146\n"
+    assert _detect(text, Category.ADDRESS) == ["88 Alder Pines Blvd.\nCoral Gables, FL 33146"]
+
+
+def test_level_is_a_unit_in_an_office_address():
+    text = "with its office located at 12 Marlow Road, Level 4, Orchard Point, Singapore 238870 (the Company)"
+    assert _detect(text, Category.ADDRESS) == ["12 Marlow Road, Level 4, Orchard Point, Singapore 238870"]
+
+
+def test_street_line_ending_a_sentence_does_not_take_the_period():
+    assert _detect("Deliver to 77 Quarry Street. Then call.", Category.ADDRESS) == ["77 Quarry Street"]
+
+
+def test_spaced_hangul_noun_phrase_is_not_a_person_candidate():
+    from redactor.detection.korean import is_korean_entity_candidate
+
+    assert not is_korean_entity_candidate("성과배분 산정방법", Category.PERSON)
+    assert not is_korean_entity_candidate("계약해지 손해배상", Category.PERSON)
+    assert is_korean_entity_candidate("알렉산더 모건", Category.PERSON)

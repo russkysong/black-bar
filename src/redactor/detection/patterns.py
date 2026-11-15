@@ -72,9 +72,10 @@ _ORG_WEAK_SUFFIX = r"Trust|Bank|Services|Center|Centre|Foundation|Association"
 _ORG_TOKEN = r"(?:[A-Z][A-Za-z0-9'\-]*|&)"
 
 # Address building blocks.
-_UNIT = rf"(?:Suite|Ste\.?|Apartment|Apt\.?|Unit|Floor|Fl\.?|#){_WS}?[0-9A-Za-z-]+"
+_UNIT = rf"(?:Suite|Ste\.?|Apartment|Apt\.?|Unit|Level|Floor|Fl\.?|#){_WS}?[0-9A-Za-z-]+"
 _STREET_LINE = (
-    rf"\d{{1,5}}(?:-\d{{1,5}})?(?:{_WS}+[A-Z][A-Za-z]*){{1,5}}"
+    # An abbreviated directional may lead the street name ("2350 N. Sam Houston Parkway").
+    rf"\d{{1,5}}(?:-\d{{1,5}})?(?:{_WS}+(?:N|S|E|W|NE|NW|SE|SW)\.)?(?:{_WS}+[A-Z][A-Za-z]*){{1,5}}"
     rf"{_WS}+(?:{_STREET})\b(?:{_WS}+(?:{_DIRECTIONAL})\b)?"
 )
 _PO_BOX = rf"P\.?O\.?{_WS}*Box{_WS}+\d+"
@@ -82,9 +83,21 @@ _CITY_TAIL = rf"(?:,{_WS}*(?:{_UNIT}|[A-Z][A-Za-z.-]*(?:{_WS}+[A-Z][A-Za-z.-]*){
 # A country closes the address only as a comma continuation of a postal code.
 _US_COUNTRY = rf"(?:,{_WS}*(?:USA|U\.S\.A\.|United{_WS}+States(?:{_WS}+of{_WS}+America)?)(?![A-Za-z]))"
 _UK_COUNTRY = rf"(?:,{_WS}*(?:United{_WS}+Kingdom|UK|England|Scotland|Wales)(?![A-Za-z]))"
+# A US city line under the street line, blank lines allowed between
+# ("1320 Pearl Street\n\nSanta Monica, CA 90405"). It also anchors a street
+# line that has no street-type word ("3114 Pittsburg\nHouston, Texas 77005").
+_LINE_GAP = r"[ \t]*\r?\n\s{0,12}?"
+_US_CITY_LINE = (
+    r"[A-Z][A-Za-z.-]*(?:[ \t]+[A-Z][A-Za-z.-]*){0,2},[ \t]*"
+    r"(?:[A-Z]{2}|[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)?)[ \t]+\d{5}(?:-\d{4})?(?!\d)"
+)
+# A postal code is whole: five digits (US), six (Singapore, China, India),
+# or ZIP+4 — never cut inside a longer number ("670165" is not "67016").
+_POSTAL_DIGITS = r"\d{5}(?:\d|-\d{4})?(?!\d)"
 _ADDRESS = (
     rf"(?:{_UNIT},{_WS}*)?(?:{_STREET_LINE}|{_PO_BOX}){_CITY_TAIL}"
-    rf"(?:{_WS}+\d{{5}}(?:-\d{{4}})?{_US_COUNTRY}?)?"
+    rf"(?:\.?{_LINE_GAP}{_US_CITY_LINE}{_US_COUNTRY}?|(?:{_WS}+{_POSTAL_DIGITS}{_US_COUNTRY}?)?)"
+    rf"|(?!(?:19|20)\d\d\b)\d{{1,5}}(?:[ \t]+[A-Z][A-Za-z]*){{1,3}}{_LINE_GAP}{_US_CITY_LINE}{_US_COUNTRY}?"
 )
 
 # Romanized Korean road addresses need a country anchor, not an English street type.
@@ -202,7 +215,9 @@ _RULES: list[_Rule] = [
           r"([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\n?"
           r"\.(?:(?-i:[a-z]{2,24})(?!(?-i:[a-z0-9]))|(?-i:[A-Z]{2,24})(?!(?-i:[A-Z0-9]))))",
           Category.EMAIL, flags=re.IGNORECASE),
-    _rule("identifiers.phone", r"(\+?\(?\d[\d \t\n().-]{6,}\d)", Category.PHONE,
+    # Not inside a larger number ("10,000,000"), and never across a blank line
+    # (a table cell's amount above a date cell is not one phone number).
+    _rule("identifiers.phone", r"(?<![\d,.])(\+?\(?\d(?:[\d \t().-]|\n(?![ \t]*\n)){6,}\d)", Category.PHONE,
           validator=checksums.phone_digit_count_ok),
     _rule("financial.usd-suffix-k", r"(\$\s?\d[\d,]*(?:\.\d+)?\s?[kKmM]\b)", Category.AMOUNT),
     _rule("financial.usd", r"(\$\s?\d[\d,]*(?:\.\d{2})?)", Category.AMOUNT),

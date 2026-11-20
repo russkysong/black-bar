@@ -45,6 +45,9 @@ PRE_FIX_LEAKS = [
     "WORK ORDER",
     "CLIENT",
 ]
+# Every pre-fix surface except EMA (which detection proposes) is a contract
+# term, selected through the watchlist so the export must still destroy it.
+WATCHLIST_SURFACES = ["PHI", "상업적", "third party vendor", "WORK ORDER", "CLIENT"]
 # "마케팅법" is the statute name in '약물 마케팅법 ("PDMA")'. It was accepted
 # only as a false person proposal, which detection no longer makes, so it is
 # checked when an accepted proposal covers it: then it must still be destroyed.
@@ -97,8 +100,10 @@ def test_contract_headless_redact_exports_without_leaks(stem, tmp_path, monkeypa
     censored = out_pdf.with_suffix(".censored.docx")
     receipt = out_pdf.with_suffix(".receipt.json")
 
-    # PHI is a public defined acronym, deliberately selected for this export regression.
-    monkeypatch.setattr(SessionStore, "load_watchlist", lambda self: ["PHI"])
+    # The surfaces this regression checks are contract terms, not names, so
+    # detection does not propose them. They are selected deliberately through
+    # the watchlist, which keeps the destruction check below unconditional.
+    monkeypatch.setattr(SessionStore, "load_watchlist", lambda self: list(WATCHLIST_SURFACES))
 
     # Observe (do not alter) the export the CLI performs.
     seen: dict[str, object] = {}

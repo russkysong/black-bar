@@ -44,7 +44,7 @@ _NAME = (
 _STREET = (
     r"Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|"
     r"Court|Ct|Place|Pl|Terrace|Terr|Circle|Cir|Square|Sq|Parkway|Pkwy|"
-    r"Highway|Hwy|Trail|Trl|Plaza|Row|Crescent"
+    r"Highway|Hwy|Trail|Trl|Plaza|Row|Crescent|Circuit|Close|Mews"
 )
 # After the street type: "21 Platform Way South", "100 Main Street NE".
 _DIRECTIONAL = (
@@ -78,15 +78,38 @@ _STREET_LINE = (
     rf"\d{{1,5}}(?:-\d{{1,5}})?(?:{_WS}+(?:N|S|E|W|NE|NW|SE|SW)\.)?(?:{_WS}+[A-Z][A-Za-z]*){{1,5}}"
     rf"{_WS}+(?:{_STREET})\b(?:{_WS}+(?:{_DIRECTIONAL})\b)?"
 )
+# A numbered highway as the street ("3101 S. US-1", "1200 State Road 7").
+# It counts only with a place after it, so "Section 12 Highway 5" is not one.
+_HIGHWAY_LINE = (
+    rf"\d{{1,5}}(?:{_WS}+(?:N|S|E|W|NE|NW|SE|SW)\.?)?{_WS}+"
+    # A bare "US"/"SR"/"I" needs its hyphen, so a reporter citation
+    # ("410 U.S. 113") is never read as a road.
+    rf"(?:(?:US|SR|CR|FM|I)-|(?:(?:U\.S\.|US|State|County){_WS}+)?"
+    rf"(?:Interstate|Route|Rte\.?|Highway|Hwy\.?|Road){_WS}+)\d{{1,4}}[A-Z]?\b"
+)
+# Premises before the street: a flat, block or floor, or a named building
+# ("Unit 602, Block B, Sea View Estate, 4 Watson Road", "18/F, Yuen Shun
+# Industrial Building, 16 Yuen Shun Circuit").
+_PREMISE = (
+    rf"(?:{_UNIT}|(?:Block|Blk|Flat|Room|Rm|Tower)\.?{_WS}+[0-9A-Za-z-]+|(?:\d{{1,3}}|G|LG|UG)/F"
+    rf"|[A-Z][A-Za-z'-]*(?:{_WS}+[A-Z][A-Za-z'-]*){{0,3}}{_WS}+"
+    rf"(?:Building|Bldg\.?|Estate|Tower|Centre|Center|House|Mansion|Plaza|Court|Gardens?)"
+    rf"(?:{_WS}+(?:One|Two|Three|Four|[A-Z]|\d{{1,2}}))?)"
+)
 _PO_BOX = rf"P\.?O\.?{_WS}*Box{_WS}+\d+"
-_CITY_TAIL = rf"(?:,{_WS}*(?:{_UNIT}|[A-Z][A-Za-z.-]*(?:{_WS}+[A-Z][A-Za-z.-]*){{0,3}}))*"
+# A place word keeps a period only as a short abbreviation ("Ft. Pierce",
+# "U.K."), so a sentence-ending "Hong Kong." stops before its full stop.
+_PLACE_WORD = r"(?:[A-Z][a-z]{0,2}\.|[A-Z](?:\.[A-Z])+\.?|[A-Z][A-Za-z-]*)"
+_CITY_TAIL = rf"(?:,{_WS}*(?:{_UNIT}|{_PLACE_WORD}(?:{_WS}+{_PLACE_WORD}){{0,3}}))*"
 # A country closes the address only as a comma continuation of a postal code.
 _US_COUNTRY = rf"(?:,{_WS}*(?:USA|U\.S\.A\.|United{_WS}+States(?:{_WS}+of{_WS}+America)?)(?![A-Za-z]))"
 _UK_COUNTRY = rf"(?:,{_WS}*(?:United{_WS}+Kingdom|UK|England|Scotland|Wales)(?![A-Za-z]))"
 # A US city line under the street line, blank lines allowed between
 # ("1320 Pearl Street\n\nSanta Monica, CA 90405"). It also anchors a street
 # line that has no street-type word ("3114 Pittsburg\nHouston, Texas 77005").
-_LINE_GAP = r"[ \t]*\r?\n\s{0,12}?"
+# A bare page number from a PDF page break may sit between the two lines
+# ("520 Carpenter Lane\n\n12\n\nPhiladelphia, PA 19119").
+_LINE_GAP = r"[ \t]*\r?\n(?:\s{0,12}?(?:Page[ \t]+)?[-–]?[ \t]*\d{1,3}[ \t]*[-–]?[ \t]*\r?\n)?\s{0,12}?"
 _US_CITY_LINE = (
     r"[A-Z][A-Za-z.-]*(?:[ \t]+[A-Z][A-Za-z.-]*){0,2}"
     # The comma may be left out before a two-letter state ("Cary NC 27511").
@@ -100,7 +123,7 @@ _TRAILING_UNIT = rf"(?:(?:[ \t]+|[ \t]*[–-][ \t]*){_UNIT})?"
 # or ZIP+4 — never cut inside a longer number ("670165" is not "67016").
 _POSTAL_DIGITS = r"\d{5}(?:\d|-\d{4})?(?!\d)"
 _ADDRESS = (
-    rf"(?:{_UNIT},{_WS}*)?(?:{_STREET_LINE}{_TRAILING_UNIT}|{_PO_BOX}){_CITY_TAIL}"
+    rf"(?:{_PREMISE},{_WS}*){{0,3}}(?:{_HIGHWAY_LINE}(?=,{_WS}*[A-Z])|{_STREET_LINE}{_TRAILING_UNIT}|{_PO_BOX}){_CITY_TAIL}"
     rf"(?:\.?{_LINE_GAP}{_US_CITY_LINE}{_US_COUNTRY}?|(?:{_WS}+{_POSTAL_DIGITS}{_US_COUNTRY}?)?)"
     rf"|(?!(?:19|20)\d\d\b)\d{{1,5}}(?:[ \t]+[A-Z][A-Za-z]*){{1,3}}(?:,?[ \t]+{_UNIT})?{_LINE_GAP}{_US_CITY_LINE}{_US_COUNTRY}?"
 )
@@ -536,6 +559,10 @@ _NEXT_FIELD_RE = re.compile(
 )
 
 
+def _opening_bracket(close: str) -> str:
+    return {")": "(", "]": "[", "}": "{"}[close]
+
+
 def _shrink_person(text: str, start: int, end: int) -> tuple[int, int]:
     """Drop trailing label tokens that a line-wrapping name match swallowed
     ("Margaret Ellison\\nBy" -> "Margaret Ellison")."""
@@ -545,6 +572,12 @@ def _shrink_person(text: str, start: int, end: int) -> tuple[int, int]:
         if piece.count(text[start]) != 1 or piece.count(text[end - 1]) != 1:
             break
         start, end = _trim(text, start + 1, end - 1)
+    # An unmatched bracket at either edge is the surrounding punctuation
+    # ("신요스 헬스( Syneos Health)" read as "Syneos Health)").
+    while end - start > 1 and text[end - 1] in ")]}" and _opening_bracket(text[end - 1]) not in text[start:end]:
+        end = start + len(text[start:end - 1].rstrip())
+    while end - start > 1 and text[start] in "([{" and pairs[text[start]] not in text[start:end]:
+        start, end = _trim(text, start + 1, end)
     field = _NEXT_FIELD_RE.search(text, max(0, start - 1), min(len(text), end + 40))
     if field and field.start() < end:
         end = start + len(text[start:field.start()].rstrip())
@@ -938,6 +971,87 @@ def _trim(text: str, start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
+_COLUMN_GAP_RE = re.compile(r"\t+|[ ]{3,}")
+_ADDRESS_RULES = [r for r in _RULES if r.id.startswith("identifiers.address")]
+
+
+def _column_cells(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """Cells of one line split at column gaps (tabs or 3+ spaces)."""
+    cells, pos = [], start
+    for gap in _COLUMN_GAP_RE.finditer(text, start, end):
+        if text[pos:gap.start()].strip():
+            cells.append((pos, gap.start()))
+        pos = gap.end()
+    if text[pos:end].strip():
+        cells.append((pos, end))
+    return cells
+
+
+def _column_blocks(text: str) -> list[tuple[int, int, list[list[tuple[int, int]]]]]:
+    """Runs of 2+ adjacent lines that all split into the same number (2+) of
+    cells: side-by-side columns, as in a notice block that prints two
+    addresses next to each other. Returns (block start, block end, rows)."""
+    blocks, rows = [], []
+    for m in re.finditer(r"[^\n]*", text):
+        if m.start() > 0 and text[m.start() - 1] != "\n":
+            continue  # the empty match right after a line's text
+        cells = _column_cells(text, m.start(), m.end())
+        if len(cells) >= 2 and (not rows or len(cells) == len(rows[-1])):
+            rows.append(cells)
+            continue
+        if len(rows) >= 2:
+            blocks.append((rows[0][0][0], rows[-1][-1][1], rows))
+        rows = [cells] if len(cells) >= 2 else []
+    if len(rows) >= 2:
+        blocks.append((rows[0][0][0], rows[-1][-1][1], rows))
+    return blocks
+
+
+def _columnar_addresses(text: str, spans: list[TextSpan]) -> list[TextSpan]:
+    """Read each column of a side-by-side block on its own, so an address is
+    not stitched from the line beside it ("165 Gangsa Road,\nLevel 3,
+    TripleOne Somerset⇥⇥Unit"). An address found in a column is reported one
+    piece per line."""
+    blocks = _column_blocks(text)
+    if not blocks:
+        return spans
+    found: list[TextSpan] = []
+    for b_start, b_end, rows in blocks:
+        for col in range(len(rows[0])):
+            pieces = [row[col] for row in rows]
+            virtual, index = "", []
+            for a, b in pieces:
+                if virtual:
+                    virtual += "\n"
+                    index.append(None)
+                virtual += text[a:b]
+                index.extend(range(a, b))
+            for rule in _ADDRESS_RULES:
+                for m in rule.pattern.finditer(virtual):
+                    vs, ve = _trim(virtual, *m.span(rule.group))
+                    if vs >= ve or (rule.validator is not None and not rule.validator(virtual[vs:ve])):
+                        continue
+                    for part in re.finditer(r"[^\n]+", virtual[vs:ve]):
+                        ps, pe = _trim(virtual, vs + part.start(), vs + part.end())
+                        if ps >= pe:
+                            continue
+                        start, end = index[ps], index[pe - 1] + 1
+                        found.append(TextSpan(start=start, end=end, text=text[start:end],
+                                              category=Category.ADDRESS, confidence=rule.confidence,
+                                              sources=[Source.REGEX]))
+    if not found:
+        return spans
+
+    def crosses_columns(s: TextSpan) -> bool:
+        return any(s.start < b_end and b_start < s.end for b_start, b_end, _ in blocks) and bool(
+            _COLUMN_GAP_RE.search(s.text) or "\n" in s.text)
+
+    kept = [s for s in spans if s.category is not Category.ADDRESS or not crosses_columns(s)]
+    seen = {(s.start, s.end) for s in kept if s.category is Category.ADDRESS}
+    kept.extend(s for s in found if (s.start, s.end) not in seen)
+    return kept
+
+
 class PatternDetector:
     name = "regex"
 
@@ -984,6 +1098,7 @@ class PatternDetector:
                         sources=[Source.REGEX],
                     )
                 )
+        out = _columnar_addresses(text, out)
         out.extend(_heuristic_person_names(text))
         return [span for span in out if span.category is not Category.PERSON
                 or not _UNIT_RECIPIENT_RE.fullmatch(span.text)]

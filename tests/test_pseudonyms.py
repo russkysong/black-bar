@@ -342,3 +342,29 @@ def test_exhausted_korean_organization_stems_get_stable_distinct_fakes(tmp_path)
     assert [again.get_or_create(name,Category.ORG) for name in originals]==fakes
     assert all(again._data['entries'][f'org|reserved-{i}']['fake']==stem+'기관'
                for i,stem in enumerate(_KOREAN_ORG_STEMS))
+
+
+def test_fake_never_carries_its_own_original(tmp_path, monkeypatch):
+    """An address fake for "New York" can land on the state "New York"; the
+    export verifier would then find the original in the output and refuse.
+    The vault skips such a candidate and takes the next salt."""
+    import redactor.pseudonyms as pseudonyms
+
+    calls = []
+
+    def fake_generate(surface, category, seed, *, subtype=None):
+        calls.append(seed)
+        return "12 Elm Street, Albany, New York 12207" if len(calls) == 1 else "12 Elm Street, Austin, Texas 73301"
+
+    monkeypatch.setattr(pseudonyms, "_generate", fake_generate)
+    vault = PseudonymVault(tmp_path / "vault.json")
+    assert vault.get_or_create("New York", Category.ADDRESS) == "12 Elm Street, Austin, Texas 73301"
+    assert len(calls) == 2
+
+
+def test_fake_may_share_letters_with_its_original(tmp_path, monkeypatch):
+    import redactor.pseudonyms as pseudonyms
+
+    monkeypatch.setattr(pseudonyms, "_generate", lambda *a, **k: "Yorkshire Pudding Ltd")
+    vault = PseudonymVault(tmp_path / "vault.json")
+    assert vault.get_or_create("York", Category.ORG) == "Yorkshire Pudding Ltd"

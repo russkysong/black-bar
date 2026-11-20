@@ -83,6 +83,11 @@ def _normalize(surface: str) -> str:
     return " ".join(surface.split()).casefold()
 
 
+def _contains_words(haystack: str, needle: str) -> bool:
+    """True when needle appears in haystack as whole words."""
+    return bool(needle) and re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack) is not None
+
+
 class PseudonymVault:
     """Persistent original→fake assignments with deterministic generation."""
 
@@ -211,10 +216,11 @@ class PseudonymVault:
                 fake += f" {seed % 1_000_000:06d}"
             norm = _normalize(fake)
             # A fake must not collide with another fake, echo any known
-            # original, or echo its own original.
+            # original, or carry its own original inside it (an address fake
+            # for "New York" that lands on the state "New York").
             if (
                 norm not in self._fakes_norm
-                and norm != _normalize(surface)
+                and not _contains_words(norm, _normalize(surface))
                 and not any(
                     norm == _normalize(e["surface"])
                     for e in self._data["entries"].values()

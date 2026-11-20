@@ -236,10 +236,11 @@ def split_people_at_breaks(text: str, spans: list[TextSpan]) -> list[TextSpan]:
     crossing a tab or line break is split there. Every part stays except one
     holding a field label or stopword ("Telecopy No"), so a name that appears
     only in such a row is never dropped."""
-    from redactor.detection.patterns import _NAME_STOPWORDS
+    from redactor.detection.patterns import _NAME_CUES, _NAME_STOPWORDS
 
-    labels = _NAME_STOPWORDS | {"telecopy", "telecopier", "facsimile", "fax", "phone", "telephone",
-                                "tel", "email", "e-mail", "no", "number", "address", "date"}
+    labels = _NAME_STOPWORDS | set(_NAME_CUES) | {
+        "telecopy", "telecopier", "facsimile", "fax", "phone", "telephone",
+        "tel", "email", "e-mail", "no", "number", "address", "date"}
     out: list[TextSpan] = []
     for s in spans:
         if s.category is not Category.PERSON or not re.search(r"[\t\n]", s.text):
@@ -261,8 +262,62 @@ def split_people_at_breaks(text: str, spans: list[TextSpan]) -> list[TextSpan]:
 
 _STREET_OR_PLACE_TAILS = frozenset(
     "street st avenue ave road rd boulevard blvd drive dr lane ln way parkway pkwy "
-    "place pl court ct circle cir terrace plaza highway hwy parish county township".split()
+    "place pl court ct circle cir terrace plaza highway hwy circuit parish county township".split()
 )
+
+
+# Citation abbreviations NER reads as a surname ("Treas. Reg. §1.409A").
+_CITATION_ABBREVIATIONS = frozenset(
+    "treas reg regs sec stat fed rev proc supp ann civ crim cal del app ch cl para vol".split()
+)
+_STATUTE_TAILS = frozenset({"Act", "Code", "Directive", "Regulation", "Regulations", "Statute", "Treaty",
+                            "Convention", "Ordinance"})
+_ROLE_DETERMINERS = frozenset("the each any such every all no said its their a an another".split())
+
+
+def drop_role_noun_people(text: str, spans: list[TextSpan]) -> list[TextSpan]:
+    """An automatic "person" that is only role or label words ("Client",
+    "Attention"), a citation abbreviation ("Treas"), or a role noun the
+    contract uses after a determiner and never after another English word
+    ("the Securityholder", "each Securityholder Releasor", "Each Change
+    Order" beside "변경 명령(Change Order)") is not a name. Reviewer-chosen
+    spans (watchlist, search, manual) are never dropped."""
+    from redactor.detection.korean import is_korean_role_word
+    from redactor.detection.patterns import _NAME_CUES, _NAME_STOPWORDS
+
+    label_words = _NAME_STOPWORDS | set(_NAME_CUES)
+    explicit = {Source.WATCHLIST, Source.SEARCH, Source.MANUAL}
+    out = []
+    for s in spans:
+        tokens = s.text.split()
+        if s.category is not Category.PERSON or explicit.intersection(s.sources) or not tokens:
+            out.append(s)
+            continue
+        # A label split off a signature row ("Attention") must not live on
+        # through propagation once its seed is gone.
+        if all(re.fullmatch(r"[A-Za-z.,:]+", t) and t.lower().strip(".,:") in label_words for t in tokens):
+            continue
+        if not set(s.sources) <= {Source.NER, Source.PROPAGATION, Source.STRUCTURE}:
+            out.append(s)
+            continue
+        if (len(tokens) == 1 and tokens[0].lower().strip(".") in _CITATION_ABBREVIATIONS
+                and Source.STRUCTURE not in s.sources):
+            continue
+        # "고위 대표자" (a senior representative): a Korean phrase ending in a
+        # role word names the role.
+        if len(tokens) >= 2 and set(s.sources) <= {Source.NER, Source.PROPAGATION} and is_korean_role_word(tokens[-1]):
+            continue
+        # "Federal Food, Drug, and Cosmetic Act": a statute, not a person.
+        if len(tokens) >= 2 and tokens[-1].strip(".,") in _STATUTE_TAILS:
+            continue
+        words = r"\s+".join(re.escape(t) for t in tokens)
+        led_by = [re.search(r"([A-Za-z]+)[\s\u201c\"(]*$", text[max(0, m.start() - 30):m.start()])
+                  for m in re.finditer(rf"(?<![\w-]){words}", text)]
+        led_by = [m.group(1).lower() for m in led_by if m]
+        if led_by and all(w in _ROLE_DETERMINERS for w in led_by):
+            continue
+        out.append(s)
+    return out
 
 
 def drop_place_people(spans: list[TextSpan]) -> list[TextSpan]:
@@ -592,6 +647,7 @@ class HybridDetector:
         merged = retype_named_people(merged)
         merged = retype_organization_aliases(folded, merged)
         merged = drop_place_people(merged)
+        merged = drop_role_noun_people(folded, merged)
         merged = calibrate_confidence(merged)
         from redactor.detection.entities import enrich_entities
         from redactor.detection.sensitivity import apply_combined_risk

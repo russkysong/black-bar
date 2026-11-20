@@ -139,6 +139,12 @@ def _defined_term_noise(surface: str, defined: frozenset[str]) -> bool:
                                  for w in content)
 
 
+_OFFICE_OF_RE = re.compile(
+    r"(?i)(?:the\s+)?(?:chair(?:man|woman|person)?|president|vice[\s-]+president|director|secretary|"
+    r"treasurer|registrar|head|member|officer|governor|minister|commissioner|chief)\s+of\b"
+)
+
+
 def _has_hangul(surface: str) -> bool:
     return any("가" <= ch <= "힣" for ch in surface)
 
@@ -284,6 +290,8 @@ class GlinerDetector:
             surface = text[start:end]
             if category in _NAMEISH and _defined_term_noise(surface, defined):
                 continue
+            if category is Category.PERSON and _OFFICE_OF_RE.match(surface):
+                continue  # "Chairman of the SIAC" names an office, not its holder
             if category is Category.ADDRESS:
                 words = re.findall(r"\w+", surface.casefold())
                 if (not words or all(word in _ADDRESS_LABEL_WORDS for word in words)

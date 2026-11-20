@@ -13,6 +13,7 @@ _HANGUL_RE = re.compile(r"[가-힣]")
 _ATTACHED_PARTICLES = (
     "에게서", "으로", "에게", "에서", "은", "는", "이", "가", "을", "를", "의", "과", "와", "로", "에",
 )
+_WORD_FINAL_PARTICLES = ("께서", "부터", "까지", "도", "만")
 _VERB_OR_PROSE_RE = re.compile(
     r"(?:수행(?:했|한다|하는)|종료(?:된|된다)|근무한다|"
     r"했(?:다|으며)|한다|된다|있다|없다|이었다|였다|졸업생|전직)"
@@ -20,6 +21,8 @@ _VERB_OR_PROSE_RE = re.compile(
 _KOREAN_SURNAMES = frozenset(
     "김이박최정강조윤장임한오서신권황안송전홍유고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용"
 )
+# Nouns that name the document, not a party ("계약과 당사자 간에").
+_KOREAN_DOCUMENT_NOUNS = frozenset({"계약", "본계약", "계약서", "기본계약", "협약", "약정", "합의", "합의서", "규정", "조건"})
 _KOREAN_ORG_PREFIXES = (
     "주식회사", "유한회사", "합자회사", "합명회사", "법무법인", "법률사무소",
     "사단법인", "재단법인",
@@ -144,7 +147,45 @@ def _trim_titled_person_candidate(
         return None
     if not _is_plausible_korean_person_surface(text[new_start:new_end]):
         return None
+    # "반드시 합리적인 변호사 수수료", "각 당사자의 대표", "자신의 선택에
+    # 따라 변호사", "보상받는 당사자가 변호사와", "별도의 변호사": a modifier,
+    # role or document word, a locative, or a verb form before the title is
+    # clause prose, not the titled person's name.
+    for w in text[new_start:new_end].split():
+        stem = _trim_trailing_particles(w)
+        if (w.endswith(("적인", "적으로", "에", "받는", "하는", "되는"))
+                or w in _KOREAN_MODIFIER_WORDS or stem in _KOREAN_MODIFIER_WORDS
+                or stem in _KOREAN_ROLE_ALIASES or stem in _KOREAN_DOCUMENT_NOUNS):
+            return None
     return new_start, new_end
+
+
+def is_korean_role_word(word: str) -> bool:
+    """A Hangul role or label word, with any particle ("대표자", "당사자는")."""
+    stem = _trim_trailing_particles(word)
+    return bool(re.fullmatch(r"[가-힣]+", stem)) and (
+        stem in _KOREAN_ROLE_ALIASES or bool(_PERSON_LABEL_WORD_RE.fullmatch(stem)))
+
+
+def _colonless_label_name(name: str) -> bool:
+    """A label without a colon is weak evidence, so what follows must be a
+    full name whose given name uses a name syllable ("증인 인터뷰" is a
+    witness interview, "채권자 권리의" a creditor's rights)."""
+    if not _korean_full_name_shape(name):
+        return False
+    given = name[2:] if name[:2] in _COMPOUND_SURNAMES else name[1:]
+    return given[0] in _GIVEN_SYLLABLES or given[-1] in _GIVEN_FINAL_SYLLABLES
+
+
+def _slash_paired_with_role(text: str, end: int) -> bool:
+    """True when "/role" follows: "원리인/대리인", "고용주/직원"."""
+    partner = re.match(r"[ \t]*/[ \t]*([가-힣]+)", text[end:])
+    return bool(partner) and (bool(_PERSON_LABEL_WORD_RE.fullmatch(partner.group(1)))
+                              or partner.group(1) in _KOREAN_ROLE_ALIASES)
+
+
+_KOREAN_MODIFIER_WORDS = frozenset({"반드시", "모든", "기타", "해당", "다른", "일반", "각종", "소정의", "관련",
+                                    "따라", "별도", "자신", "각자", "상대방", "선택"})
 
 
 def has_korean_person_context(text: str, start: int, end: int) -> bool:
@@ -393,7 +434,11 @@ def person_span_cuts_hangul_token(text: str, start: int, end: int, surface: str)
         return True
     rest = text[end:]
     if rest and "가" <= rest[0] <= "힣":
-        return not any(rest.startswith(particle) for particle in _ATTACHED_PARTICLES)
+        if any(rest.startswith(particle) for particle in _ATTACHED_PARTICLES):
+            return False
+        # "어진솔도", "박영수만": these particles count only as the word's end.
+        return not any(rest.startswith(p) and not ("가" <= rest[len(p):len(p) + 1] <= "힣")
+                       for p in _WORD_FINAL_PARTICLES)
     return False
 
 
@@ -507,7 +552,7 @@ _PERSON_LABEL_WORD_RE = re.compile(_PERSON_LABELS)
 _LABELED_PERSON_SIMPLE_RE = re.compile(
     _PERSON_LABELS +
     r"(?:\s*[:：][ \t]*(?:\r?\n[ \t]*)?|[ \t]+)([가-힣]{2,4})"
-    r"(?:에게|은|는|이|가|을|를|의|과|와)?"
+    r"(?:에게|께서|은|는|이|가|을|를|의|과|와|도|만)?"
     r"(?=,|\.|\s|:|$)"
 )
 # Space-ok banking payee labels ("예금주 박지훈").
@@ -737,6 +782,47 @@ _STREET_ADDRESS_RE = re.compile(
 )
 
 
+# Consonant classes shared by Hangul jamo and English letters, so a
+# transliteration ("서머 하우스" / "summer house") can be told from a
+# translation ("변경 명령" / "Change Order"): only the first keeps the sounds.
+_CHOSEONG_CLASS = "KKNTTLMPPSSXJJJKTPH"  # X: silent ㅇ
+_JONGSEONG_CLASS = ["", "K", "K", "K", "N", "N", "N", "T", "L", "L", "L", "L", "L", "L", "L", "L",
+                    "M", "P", "P", "S", "S", "N", "J", "J", "K", "T", "P", "H"]
+_LATIN_CLASS = [("tch", "J"), ("ch", "J"), ("sh", "S"), ("th", "T"), ("ph", "P"), ("ck", "K"), ("ng", "N")]
+_LATIN_LETTER_CLASS = dict(zip("bpfvckqgxdtszjlrmnh", "PPPPKKKKKTTSSJLLMNH"))
+
+
+_SURNAME_PARTICLES = frozenset("van der de von da di la le du des den ter del dos das bin al".split())
+
+
+def _consonant_skeleton_hangul(hangul: str) -> str:
+    out = []
+    for ch in hangul:
+        code = ord(ch) - 0xAC00
+        if not 0 <= code < 11172:
+            continue
+        initial, final = _CHOSEONG_CLASS[code // 588], _JONGSEONG_CLASS[code % 28]
+        out.append("" if initial == "X" else initial)
+        out.append(final)
+    return re.sub(r"(.)\1+", r"\1", "".join(out))
+
+
+def _consonant_skeleton_latin(latin: str) -> str:
+    word = latin.casefold()
+    for pair, cls in _LATIN_CLASS:
+        word = word.replace(pair, cls.lower() + "#")
+    out = [_LATIN_LETTER_CLASS.get(ch, "") for ch in word]
+    return re.sub(r"(.)\1+", r"\1", "".join(out))
+
+
+def _sounds_alike(hangul: str, latin: str) -> bool:
+    """True when the Hangul reads as a transliteration of the Latin."""
+    from difflib import SequenceMatcher
+
+    a, b = _consonant_skeleton_hangul(hangul), _consonant_skeleton_latin(latin)
+    return bool(a and b) and SequenceMatcher(None, a, b).ratio() >= 0.6
+
+
 def _span(
     text: str,
     match: re.Match[str],
@@ -961,6 +1047,10 @@ class KoreanDetector:
         for pattern in (_LABELED_PERSON_SIMPLE_RE, _LABELED_PAYEE_RE, _EN_LABELED_KOREAN_PERSON_RE):
             for match in pattern.finditer(text):
                 start, end = trim_korean_entity(text, *match.span(1), Category.PERSON)
+                # "어진솔도", "김지은은": the greedy name took a particle.
+                if (end - start == 4 and text[end - 1] in "도만은는이가을를의과와"
+                        and _korean_full_name_shape(text[start:end - 1])):
+                    end -= 1
                 name = text[start:end]
                 if (
                     len(name) < 2
@@ -971,7 +1061,7 @@ class KoreanDetector:
                     or not _is_plausible_korean_person_surface(name)
                     or (pattern is _LABELED_PERSON_SIMPLE_RE
                         and not re.search(r"[:：]", text[match.start():match.start(1)])
-                        and not _korean_full_name_shape(name))
+                        and not _colonless_label_name(name[:-1] if name.endswith("의") else name))
                 ):
                     continue
                 if any(a <= start and end <= b for a, b in org_ranges):
@@ -1020,6 +1110,9 @@ class KoreanDetector:
                 or name in _KOREAN_PERSON_COMMON_WORDS
                 or not is_korean_entity_candidate(name, Category.PERSON, person_context=True)
                 or any(a <= match.start(group) < b for a, b in org_ranges)
+                # "원리인/대리인", "고용주/직원": a word paired by a slash with
+                # a role noun is itself a role.
+                or _slash_paired_with_role(text, match.end(group))
             ):
                 continue
             spans.append(_span(text, match, group, Category.PERSON, 0.85, Source.STRUCTURE))
@@ -1113,6 +1206,44 @@ class KoreanDetector:
                           ''.join(latin.split()).casefold().replace('’', "'")) in _BILINGUAL_LEGAL_PAIRS
             return (numbered or definition) and not has_korean_person_context(text, *match.span())
 
+        def is_glossary_pair(hangul, latin, match):
+            """"변경 명령(Change Order)", "수탁자(Affiliates)": the English is
+            ordinary vocabulary and the Korean translates it rather than
+            sounding it out, so the pair glosses a contract term. A full
+            Korean name ("김민준 (Julian Copy)"), a name label ("성명:"), a
+            transliteration ("서머 하우스 (summer house)"), an acronym
+            ("EEA") or a short romanized name ("Mi", "Rose Lee") keeps it."""
+            words = latin.split()
+            if not words or any(len(w) < 4 for w in words) or re.fullmatch(r"[A-Z]{2,6}", latin.strip()):
+                return False
+            prefix = text[max(0, match.start() - 40):match.start()]
+            labelled = re.search(
+                r'(?<![A-Za-z])(?:' + '|'.join(re.escape(cue) for cue in _NAME_CUES)
+                + r'|성명|이름)\s*[:：]\s*$', prefix, re.IGNORECASE)
+            joined = "".join(hangul.split())
+            # "공급자", "수탁자", "대리인": a role suffix makes a role noun
+            # even when the first syllable is also a surname.
+            full_name = _korean_full_name_shape(joined) and not (len(joined) == 3 and joined[-1] in "자인사원")
+            return (not looks_distinctive(latin) and not labelled
+                    and not full_name
+                    and not has_korean_person_context(text, *match.span())
+                    and not _sounds_alike(hangul, latin))
+
+        def pair_span(start, end):
+            return TextSpan(start=start, end=end, text=text[start:end], category=Category.PERSON,
+                            confidence=0.95, sources=[Source.STRUCTURE])
+
+        def name_part(start, end, latin):
+            """The last words of the Hangul side, one per Latin word, so a connective or
+            subject in front of the name ("그러나 시네오스 헬스") is not
+            taken with it."""
+            words = list(re.finditer(r"\S+", text[start:end]))
+            keep = len(latin.split())
+            # An acronym stands for every word before it ("유럽 경제 지역(EEA)").
+            if keep < 1 or len(words) <= keep or re.fullmatch(r"[A-Z]{2,6}", latin.strip()):
+                return start, end
+            return start + words[-keep].start(), end
+
         for match in re.finditer(
             r"(?<![가-힣])([가-힣]{2,4}(?:\s+[가-힣]{2,4}){0,2})\s*[（(]\s*"
             r"([A-Za-z][A-Za-z'’\-\s]{1,40}?)\s*[）)]",
@@ -1120,7 +1251,9 @@ class KoreanDetector:
         ):
             if is_bilingual_prose(match.group(1), match.group(2), match):
                 continue
-            spans.append(_span(text, match, 1, Category.PERSON, 0.95, Source.STRUCTURE))
+            if is_glossary_pair(match.group(1), match.group(2), match):
+                continue
+            spans.append(pair_span(*name_part(*match.span(1), match.group(2))))
             if not latin_is_caption(match.group(2), match):
                 spans.append(_span(text, match, 2, Category.PERSON, 0.95, Source.STRUCTURE))
         for match in re.finditer(
@@ -1130,8 +1263,24 @@ class KoreanDetector:
         ):
             if is_bilingual_prose(match.group(2), match.group(1), match):
                 continue
-            if not latin_is_caption(match.group(1), match):
-                spans.append(_span(text, match, 1, Category.PERSON, 0.95, Source.STRUCTURE))
+            # A capitalized name ends the run: leading prose words ("between
+            # Acme and Syneos Health") are not part of it.
+            latin_start, latin_end = match.span(1)
+            words = list(re.finditer(r"\S+", text[latin_start:latin_end]))
+            capitalized = 0
+            for word in reversed(words):
+                # Surname particles stay inside a name ("Kim van der Hoeven").
+                if not word.group(0)[0].isupper() and word.group(0) not in _SURNAME_PARTICLES:
+                    break
+                capitalized += 1
+            while capitalized and words[-capitalized].group(0) in _SURNAME_PARTICLES:
+                capitalized -= 1
+            if 0 < capitalized < len(words):
+                latin_start += words[-capitalized].start()
+            if is_glossary_pair(match.group(2), text[latin_start:latin_end], match):
+                continue
+            if not latin_is_caption(text[latin_start:latin_end], match):
+                spans.append(pair_span(latin_start, latin_end))
             spans.append(_span(text, match, 2, Category.PERSON, 0.95, Source.STRUCTURE))
 
         for match in _KO_PREAMBLE_RE.finditer(text):
@@ -1157,6 +1306,7 @@ class KoreanDetector:
                     pass  # Latin party name from hybrid preamble
                 elif (
                     party.text in _KOREAN_ROLE_ALIASES
+                    or "".join(party.text.split()) in _KOREAN_DOCUMENT_NOUNS
                     or not _is_plausible_korean_person_surface(party.text)
                 ):
                     continue
@@ -1167,9 +1317,11 @@ class KoreanDetector:
                 latin = re.sub(r"[가-힣()（）]", "", match.group(0)).strip()
                 if is_bilingual_prose(match.group(1), latin, match):
                     continue
-                spans.append(
-                    _span(text, match, 1, Category.PERSON, 0.98, Source.STRUCTURE)
-                )
+                if is_glossary_pair(match.group(1), latin, match):
+                    continue
+                start, end = name_part(*match.span(1), latin)
+                spans.append(TextSpan(start=start, end=end, text=text[start:end], category=Category.PERSON,
+                                      confidence=0.98, sources=[Source.STRUCTURE]))
 
         for pattern in (_LABELED_PERSON_RE, _RELATION_PERSON_RE):
             for match in pattern.finditer(text):

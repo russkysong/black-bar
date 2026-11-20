@@ -550,3 +550,127 @@ def test_korean_form_labels_and_checkbox_marks_are_not_names():
         "대표자: 표서준\n"
     )
     assert _detect(text, Category.PERSON) == ["표서준"]
+
+
+def test_numbered_highway_is_a_street_but_a_reporter_citation_is_not():
+    text = (
+        "The office is at 3101 S. US-1, Ft. Pierce, Florida 34982 (the \"Office\").\n"
+        "Ship to 1200 State Road 7, Margate, FL 33063.\n"
+        "See Roe v. Wade, 410 U.S. 113 (1973). Section 12 Highway 5 rules apply.\n"
+    )
+    assert _detect(text, Category.ADDRESS) == [
+        "3101 S. US-1, Ft. Pierce, Florida 34982",
+        "1200 State Road 7, Margate, FL 33063",
+    ]
+
+
+def test_city_line_after_a_page_number_belongs_to_the_street():
+    text = "Notices go to 520 Carpenter Lane\n\n12\n\nPhiladelphia, PA 19119, Attention: Board."
+    assert _detect(text, Category.ADDRESS) == ["520 Carpenter Lane\n\n12\n\nPhiladelphia, PA 19119"]
+
+
+def test_hong_kong_address_keeps_flat_block_and_building():
+    text = (
+        "Address: Unit 602, Block B, Sea View Estate, 4 Watson Road, North Point, Hong Kong; Fax: none.\n"
+        "Office: 18/F, Yuen Shun Industrial Building, 16 Yuen Shun Circuit, Shatin, New Territories, Hong Kong.\n"
+    )
+    assert _detect(text, Category.ADDRESS) == [
+        "Unit 602, Block B, Sea View Estate, 4 Watson Road, North Point, Hong Kong",
+        "18/F, Yuen Shun Industrial Building, 16 Yuen Shun Circuit, Shatin, New Territories, Hong Kong",
+    ]
+    assert _detect(text, Category.PERSON) == []
+
+
+def test_side_by_side_addresses_are_read_per_column():
+    text = (
+        "If to the Company:\t\tIf to the Consultant:\n"
+        "111 Somerset Road,\t\t165 Gangsa Road,\n"
+        "Level 3, TripleOne Somerset\t\tUnit 01-70,\n"
+        "Singapore 238164\t\tSingapore 670165\n"
+        "Attention: Rowan Pryce\t\tAttention: Declan Farrow\n"
+    )
+    addresses = _detect(text, Category.ADDRESS)
+    assert all("\t" not in a for a in addresses)
+    assert set(addresses) == {"111 Somerset Road", "Level 3, TripleOne Somerset", "Singapore 238164",
+                              "165 Gangsa Road", "Unit 01-70", "Singapore 670165"}
+    assert sorted(_detect(text, Category.PERSON)) == ["Declan Farrow", "Rowan Pryce"]
+
+
+def test_citation_abbreviation_and_role_nouns_are_not_people():
+    from redactor.detection.engine import drop_role_noun_people
+    from redactor.models import Source, TextSpan
+
+    text = (
+        "as defined under Treas. Reg. §1.409A-3. The Securityholder and its assigns (the "
+        "“Securityholder Releasors”) release claims. Each Securityholder Releasor agrees. "
+        "Rowan Pryce signs for the Securityholder."
+    )
+
+    def person(surface, source=Source.NER):
+        start = text.index(surface)
+        return TextSpan(start=start, end=start + len(surface), text=surface, category=Category.PERSON,
+                        confidence=0.8, sources=[source])
+
+    kept = drop_role_noun_people(text, [person("Treas"), person("Securityholder"),
+                                        person("Securityholder Releasor"), person("Rowan Pryce"),
+                                        person("Securityholder", Source.REGEX)])
+    assert [(s.text, s.sources) for s in kept] == [("Rowan Pryce", [Source.NER]),
+                                                   ("Securityholder", [Source.REGEX])]
+
+
+def test_model_person_naming_an_office_is_dropped():
+    from redactor.detection.gliner import _OFFICE_OF_RE
+
+    for surface in ("Chairman of the SIAC", "President of the Court", "the Secretary of State"):
+        assert _OFFICE_OF_RE.match(surface), surface
+    for surface in ("Rowan Pryce", "Chairman Rowan Pryce"):
+        assert not _OFFICE_OF_RE.match(surface), surface
+
+
+def test_glossary_pair_is_not_two_people_but_a_transliterated_name_is():
+    from redactor.detection.engine import HybridDetector
+    from redactor.detection.korean import KoreanDetector
+
+    text = (
+        "1.4. 변경 명령(Change Order)이란 계약의 변경이다. 공급자(Third Party Vendor)를 둔다. "
+        "Affiliates (수탁자)는 제외한다. 합리적인 노력(Commercially Reasonable Efforts)을 다한다.\n"
+        "그러나 시네오스 헬스(Syneos Health)는 책임지지 않는다. "
+        "This is between Heron and Rowan Pryce (로완 프라이스).\n"
+    )
+    people = {s.text for s in HybridDetector([KoreanDetector()]).detect(text) if s.category is Category.PERSON}
+    assert people == {"시네오스 헬스", "Syneos Health", "Rowan Pryce", "로완 프라이스"}
+
+
+def test_hangul_and_latin_sound_checks():
+    from redactor.detection.korean import _sounds_alike
+
+    for hangul, latin in [("서머 하우스", "summer house"), ("알렉산더 모건", "Alexander Morgan"),
+                          ("시네오스 헬스", "Syneos Health"), ("남궁민수", "nam kung min su")]:
+        assert _sounds_alike(hangul, latin), (hangul, latin)
+    for hangul, latin in [("변경 명령", "Change Order"), ("작업 명령서", "Work Order"),
+                          ("수탁자", "Affiliates"), ("합리적인 노력", "Commercially Reasonable Efforts")]:
+        assert not _sounds_alike(hangul, latin), (hangul, latin)
+
+
+def test_korean_contract_prose_is_not_a_person():
+    text = (
+        "1.2. “계약”이라 함은 본 기본 계약과 당사자 간에 체결되는 모든 수정 사항을 의미한다.\n"
+        "어떠한 조항도 파트너십, 원리인/대리인, 고용주/직원 관계를 구성하지 않는다.\n"
+        "채권자 권리의 일반적인 제한을 제외한다. 증인 인터뷰 및 증언에 드는 비용을 부담한다.\n"
+        "손해 및 수수료(반드시 합리적인 변호사 수수료를 포함하여)를 배상한다.\n"
+        "4. 각 당사자의 대표, 보증 및 의무. 자신의 선택에 따라 변호사를 고용한다.\n"
+        "보상받는 당사자가 변호사와 함께 변호하며, 별도의 변호사 비용을 부담한다.\n"
+        "증인 홍길동의 진술에 따르면 양도인 어진솔도 동의하였다. 표서준 변호사가 검토했다.\n"
+        "증인 김지은은 진술했고 보증인 박영수만 서명했다. 이선택 변호사가 입회했다.\n"
+    )
+    assert _detect(text, Category.PERSON) == ["홍길동", "어진솔", "표서준", "김지은", "박영수", "이선택"]
+
+
+def test_statute_and_stray_bracket_are_not_part_of_a_person():
+    text = (
+        "Under the Federal Food, Drug, and Cosmetic Act and the Medicare Act, Rowan Pryce acts.\n"
+        "또한, 신요스 헬스( Syneos Health)는 공개할 수 있다.\n"
+    )
+    people = _detect(text, Category.PERSON)
+    assert "Rowan Pryce" in people and "Syneos Health" in people
+    assert not any(p.endswith(("Act", ")")) for p in people)

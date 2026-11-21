@@ -1,5 +1,9 @@
 """Boundary regressions for addresses, organizations and Korean names."""
 
+import re
+
+import pytest
+
 from redactor.config import Settings
 from redactor.detection.engine import build_engine
 from redactor.models import Category
@@ -674,3 +678,54 @@ def test_statute_and_stray_bracket_are_not_part_of_a_person():
     people = _detect(text, Category.PERSON)
     assert "Rowan Pryce" in people and "Syneos Health" in people
     assert not any(p.endswith(("Act", ")")) for p in people)
+
+
+@pytest.mark.parametrize("mark", ["™", "T"])  # the engine sees folded text, where ™ is "T"
+def test_group_company_defined_by_its_short_name_is_an_organization(mark):
+    # Public SEC Exhibit 10.51 preamble (tests/corpus/regression). There the
+    # name inside "a Syneos Health™ group company" had been propagated as a
+    # person from "signed by Syneos Health", so the nearest span before the
+    # definition was that person and the alias rule kept it a person.
+    from redactor.detection.engine import retype_organization_aliases
+    from redactor.models import Source, TextSpan
+
+    text = (
+        "made by and between inVentiv Commercial Services, LLC, a New Jersey limited liability "
+        f"company and a Syneos Health{mark} group company, with an office located at 500 Atrium Drive, "
+        "Somerset, NJ 08873 (“ Syneos Health ”) and VBI Vaccines Inc.\n"
+        "No Work Order binds unless signed by Syneos Health or by Rowan Pryce (“ Pryce ”).\n"
+        "Syneos shall perform the Services.\n"
+    )
+
+    def span(surface, category, nth=0, source=Source.PROPAGATION):
+        start = [m.start() for m in re.finditer(re.escape(surface), text)][nth]
+        return TextSpan(start=start, end=start + len(surface), text=surface, category=category,
+                        confidence=0.8, sources=[source])
+
+    spans = [
+        span("inVentiv Commercial Services, LLC", Category.ORG, source=Source.REGEX),
+        span("Syneos Health", Category.PERSON, 0),
+        span("500 Atrium Drive, Somerset, NJ 08873", Category.ADDRESS, source=Source.REGEX),
+        span("Syneos Health", Category.PERSON, 2, source=Source.REGEX),
+        span("Syneos", Category.PERSON, 3, source=Source.NER),
+        span("Rowan Pryce", Category.PERSON, source=Source.REGEX),
+        span("Pryce", Category.PERSON, 1, source=Source.PROPAGATION),
+    ]
+    out = retype_organization_aliases(text, spans)
+    assert [s.category for s in out if "Syneos" in s.text] == [Category.ORG] * 3
+    assert [s.category for s in out if "Pryce" in s.text] == [Category.PERSON] * 2
+
+
+def test_common_noun_with_a_particle_is_not_a_spaced_person():
+    text = (
+        "수신 당사자는 전자 데이터의 정상적인 백업 절차로 인해 백업 서버나 다른 원천에 "
+        "저장된 전자 형태로 보관한 경우에만 비밀 정보의 복사본을 보유할 수 있다.\n"
+        "담당자 마이클 존슨이 연락한다.\n"
+    )
+    from redactor.detection.korean_ner import KoreanNerDetector
+
+    model = KoreanNerDetector(Settings().korean_spacy_model)
+    people = [s.text for s in model.detect(text) if s.category is Category.PERSON]
+    assert "마이클 존슨" in people, people
+    assert not any("서버" in p or "백업" in p for p in people), people
+    assert not any("서버" in p or "백업" in p for p in _detect(text, Category.PERSON))

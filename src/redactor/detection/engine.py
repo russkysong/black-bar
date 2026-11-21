@@ -335,6 +335,10 @@ def drop_place_people(spans: list[TextSpan]) -> list[TextSpan]:
 
 
 _QUOTED_ALIAS_RE = re.compile(r"\(\s*(?:the\s+)?[“\"]([^”\"\n]{2,40})[”\"]\s*\)")
+# A name used as a company's description ("a Syneos Health™ group company").
+# Folded text carries the trademark sign as a plain "T".
+_COMPANY_DESCRIPTOR_RE = re.compile(
+    r"(?:[™®]|TM?(?=[ \t]))?[ \t]+(?:[Gg]roup[ \t]+)?(?:[Cc]ompany|[Cc]orporation)\b")
 
 
 def retype_organization_aliases(text: str, spans: list[TextSpan]) -> list[TextSpan]:
@@ -349,14 +353,19 @@ def retype_organization_aliases(text: str, spans: list[TextSpan]) -> list[TextSp
         nearest = max(before, key=lambda s: s.end, default=None)
         words = re.findall(r"[A-Z][a-z]+", text[max(0, m.start() - 80):m.start()])
         initials = "".join(w[0] for w in words)
-        if (nearest is not None and nearest.category is Category.ORG) or (
+        if (nearest is not None and (nearest.category is Category.ORG
+                                     or _COMPANY_DESCRIPTOR_RE.match(text, nearest.end))) or (
                 re.fullmatch(r"[A-Z]{2,6}", alias) and alias in initials):
             aliases.add(alias)
     if not aliases:
         return spans
+    # The first word(s) of a multi-word company alias ("Syneos" for "Syneos Health").
+    heads = {" ".join(a.split()[:n]) for a in aliases for n in range(1, len(a.split()))}
     out = []
     for s in spans:
-        if s.category is Category.PERSON and (s.text in aliases or s.text.rstrip("s") in aliases):
+        if s.category is Category.PERSON and (s.text in aliases or s.text.rstrip("s") in aliases
+                                              or (s.text in heads and " " not in s.text
+                                                  and set(s.sources) <= {Source.NER, Source.PROPAGATION})):
             s = s.model_copy(update={"category": Category.ORG})
         out.append(s)
     return out

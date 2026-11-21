@@ -99,6 +99,14 @@ class KoreanNerDetector:
                                                or person_name_in_context(source, start, end))
             )):
                 continue
+            # A spaced "name" whose last word the model itself tags as a common
+            # noun plus a particle is a noun phrase ("백업 서버나": backup server
+            # or); name parts are tagged proper nouns ("존 스미스가": nq+jcs).
+            if category is Category.PERSON and " " in surface.strip():
+                last = [t for t in tokens if getattr(t, "idx", 0) < end - offset][-1:]
+                tag = str(getattr(last[0], "tag_", "")).lower() if last else ""
+                if tag.startswith("ncn+j"):
+                    continue
             if category is Category.PERSON and " " not in surface:
                 proper_noun = any(
                     getattr(token, "pos_", "") == "PROPN"

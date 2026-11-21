@@ -1229,8 +1229,8 @@ class KoreanDetector:
                     and not has_korean_person_context(text, *match.span())
                     and not _sounds_alike(hangul, latin))
 
-        def pair_span(start, end):
-            return TextSpan(start=start, end=end, text=text[start:end], category=Category.PERSON,
+        def pair_span(start, end, category=Category.PERSON):
+            return TextSpan(start=start, end=end, text=text[start:end], category=category,
                             confidence=0.95, sources=[Source.STRUCTURE])
 
         def name_part(start, end, latin):
@@ -1240,7 +1240,14 @@ class KoreanDetector:
             words = list(re.finditer(r"\S+", text[start:end]))
             keep = len(latin.split())
             # An acronym stands for every word before it ("유럽 경제 지역(EEA)").
-            if keep < 1 or len(words) <= keep or re.fullmatch(r"[A-Z]{2,6}", latin.strip()):
+            if keep < 1 or re.fullmatch(r"[A-Z]{2,6}", latin.strip()):
+                return start, end
+            # A Korean full name is one word however many it romanizes to
+            # ("증인 홍길동(Hong Gildong)"): the role word before it is a label.
+            if (len(words) > 1 and _korean_full_name_shape(words[-1].group(0))
+                    and all(is_korean_role_word(w.group(0)) for w in words[:-1])):
+                return start + words[-1].start(), end
+            if len(words) <= keep:
                 return start, end
             return start + words[-keep].start(), end
 
@@ -1253,9 +1260,14 @@ class KoreanDetector:
                 continue
             if is_glossary_pair(match.group(1), match.group(2), match):
                 continue
-            spans.append(pair_span(*name_part(*match.span(1), match.group(2))))
+            # An initialism glosses an agency or a term ("유럽 의약품 기구 (EMA)"),
+            # never a person's name.
+            # A capitalized romanization ("미미 (MIMI)") sounds like its Hangul.
+            category = (Category.ORG if re.fullmatch(r"[A-Z]{2,6}", match.group(2).strip())
+                        and not _sounds_alike(match.group(1), match.group(2)) else Category.PERSON)
+            spans.append(pair_span(*name_part(*match.span(1), match.group(2)), category))
             if not latin_is_caption(match.group(2), match):
-                spans.append(_span(text, match, 2, Category.PERSON, 0.95, Source.STRUCTURE))
+                spans.append(_span(text, match, 2, category, 0.95, Source.STRUCTURE))
         for match in re.finditer(
             r"(?<![A-Za-z])([A-Za-z][A-Za-z'’\-\s]{1,40}?)\s*[（(]\s*"
             r"([가-힣]{2,4}(?:\s+[가-힣]{2,4}){0,2})\s*[）)]",

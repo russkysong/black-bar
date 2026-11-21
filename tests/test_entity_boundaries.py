@@ -729,3 +729,26 @@ def test_common_noun_with_a_particle_is_not_a_spaced_person():
     assert "마이클 존슨" in people, people
     assert not any("서버" in p or "백업" in p for p in people), people
     assert not any("서버" in p or "백업" in p for p in _detect(text, Category.PERSON))
+
+
+def test_korean_rendering_of_a_company_and_an_acronym_gloss_are_not_people():
+    # Public SEC Exhibit 10.51 (tests/corpus/regression), Korean rows.
+    text = (
+        "made by and between inVentiv Commercial Services, LLC, a New Jersey limited liability "
+        "company and a Syneos Health™ group company, with an office located at 500 Atrium Drive, "
+        "Somerset, NJ 08873 (“ Syneos Health ”) and VBI Vaccines Inc. (“ Client ”).\n"
+        "WHEREAS, 블루노트 헬스(Syneos Health)는 약품 분야의 고객에게 서비스를 제공한다.\n"
+        "그러나 시네오스 헬스(Syneos Health)와 고객은 합의한다. 시네오스 헬스는 보고한다.\n"
+        "규제 당국은 FDA, 유럽 의약품 기구 (EMA) 또는 유럽 경제 지역(EEA) 내 기관을 말한다.\n"
+        "증인 홍길동(Hong Gildong)이 서명했다.\n"
+        "SYNEOS HEALTH\nBy: Rowan Pryce\n"
+    )
+    engine = build_engine("deterministic", Settings(gliner_enabled=False, presidio_enabled=False))
+    spans = engine.detect(text)
+    people = {s.text for s in spans if s.category is Category.PERSON}
+    orgs = {s.text for s in spans if s.category is Category.ORG}
+    for phrase in ("블루노트 헬스", "시네오스 헬스", "유럽 의약품 기구", "유럽 경제 지역", "Syneos Health",
+                   "SYNEOS HEALTH"):
+        assert phrase not in people, people
+    assert {"블루노트 헬스", "시네오스 헬스", "유럽 의약품 기구", "EMA"} <= orgs, orgs
+    assert {"홍길동", "Hong Gildong"} <= people, people

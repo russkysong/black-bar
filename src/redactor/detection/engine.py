@@ -361,9 +361,19 @@ def retype_organization_aliases(text: str, spans: list[TextSpan]) -> list[TextSp
         return spans
     # The first word(s) of a multi-word company alias ("Syneos" for "Syneos Health").
     heads = {" ".join(a.split()[:n]) for a in aliases for n in range(1, len(a.split()))}
+    # A Hangul rendering glossed with the alias ("시네오스 헬스(Syneos Health)")
+    # is that company too, wherever it appears.
+    for s in spans:
+        gloss = re.match(r"[ \t]*[（(][ \t]*([^()（）\n]{2,40}?)[ \t]*[）)]", text[s.end:s.end + 50])
+        if (s.category is Category.PERSON and gloss and gloss.group(1) in aliases
+                and re.fullmatch(r"[가-힣]+(?:[ \t]+[가-힣]+)*", s.text)):
+            aliases.add(s.text)
+    # A signature block or heading spells the alias in capitals ("SYNEOS HEALTH").
+    upper_aliases = {a.upper() for a in aliases}
     out = []
     for s in spans:
         if s.category is Category.PERSON and (s.text in aliases or s.text.rstrip("s") in aliases
+                                              or (s.text.isupper() and s.text in upper_aliases)
                                               or (s.text in heads and " " not in s.text
                                                   and set(s.sources) <= {Source.NER, Source.PROPAGATION})):
             s = s.model_copy(update={"category": Category.ORG})

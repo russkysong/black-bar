@@ -88,7 +88,7 @@ _HIGHWAY_LINE = (
     rf"(?:Interstate|Route|Rte\.?|Highway|Hwy\.?|Road){_WS}+)\d{{1,4}}[A-Z]?\b"
 )
 # Premises before the street: a flat, block or floor, or a named building
-# ("Unit 602, Block B, Sea View Estate, 4 Watson Road", "18/F, Yuen Shun
+# ("Unit 1407, Block C, Harbour Crest Estate, 9 Kingfisher Road", "18/F, Yuen Shun
 # Industrial Building, 16 Yuen Shun Circuit").
 _PREMISE = (
     rf"(?:{_UNIT}|(?:Block|Blk|Flat|Room|Rm|Tower)\.?{_WS}+[0-9A-Za-z-]+|(?:\d{{1,3}}|G|LG|UG)/F"
@@ -120,7 +120,7 @@ _US_CITY_LINE = (
 # "201 Shannon Oaks Circle – Suite 105", "9 Temasek Boulevard #16-04").
 _TRAILING_UNIT = rf"(?:(?:[ \t]+|[ \t]*[–-][ \t]*){_UNIT})?"
 # A postal code is whole: five digits (US), six (Singapore, China, India),
-# or ZIP+4 — never cut inside a longer number ("670165" is not "67016").
+# or ZIP+4 — never cut inside a longer number ("679999" is not "67999").
 _POSTAL_DIGITS = r"\d{5}(?:\d|-\d{4})?(?!\d)"
 _ADDRESS = (
     rf"(?:{_PREMISE},{_WS}*){{0,3}}(?:{_HIGHWAY_LINE}(?=,{_WS}*[A-Z])|{_STREET_LINE}{_TRAILING_UNIT}|{_PO_BOX}){_CITY_TAIL}"
@@ -1009,7 +1009,7 @@ def _column_blocks(text: str) -> list[tuple[int, int, list[list[tuple[int, int]]
 
 def _columnar_addresses(text: str, spans: list[TextSpan]) -> list[TextSpan]:
     """Read each column of a side-by-side block on its own, so an address is
-    not stitched from the line beside it ("165 Gangsa Road,\nLevel 3,
+    not stitched from the line beside it ("88 Kemuning Road,\nLevel 3,
     TripleOne Somerset⇥⇥Unit"). An address found in a column is reported one
     piece per line."""
     blocks = _column_blocks(text)

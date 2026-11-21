@@ -571,11 +571,11 @@ def test_city_line_after_a_page_number_belongs_to_the_street():
 
 def test_hong_kong_address_keeps_flat_block_and_building():
     text = (
-        "Address: Unit 602, Block B, Sea View Estate, 4 Watson Road, North Point, Hong Kong; Fax: none.\n"
+        "Address: Unit 1407, Block C, Harbour Crest Estate, 9 Kingfisher Road, North Point, Hong Kong; Fax: none.\n"
         "Office: 18/F, Yuen Shun Industrial Building, 16 Yuen Shun Circuit, Shatin, New Territories, Hong Kong.\n"
     )
     assert _detect(text, Category.ADDRESS) == [
-        "Unit 602, Block B, Sea View Estate, 4 Watson Road, North Point, Hong Kong",
+        "Unit 1407, Block C, Harbour Crest Estate, 9 Kingfisher Road, North Point, Hong Kong",
         "18/F, Yuen Shun Industrial Building, 16 Yuen Shun Circuit, Shatin, New Territories, Hong Kong",
     ]
     assert _detect(text, Category.PERSON) == []
@@ -584,15 +584,15 @@ def test_hong_kong_address_keeps_flat_block_and_building():
 def test_side_by_side_addresses_are_read_per_column():
     text = (
         "If to the Company:\t\tIf to the Consultant:\n"
-        "111 Somerset Road,\t\t165 Gangsa Road,\n"
-        "Level 3, TripleOne Somerset\t\tUnit 01-70,\n"
-        "Singapore 238164\t\tSingapore 670165\n"
+        "111 Somerset Road,\t\t88 Kemuning Road,\n"
+        "Level 3, TripleOne Somerset\t\tUnit 05-12,\n"
+        "Singapore 238164\t\tSingapore 679999\n"
         "Attention: Rowan Pryce\t\tAttention: Declan Farrow\n"
     )
     addresses = _detect(text, Category.ADDRESS)
     assert all("\t" not in a for a in addresses)
     assert set(addresses) == {"111 Somerset Road", "Level 3, TripleOne Somerset", "Singapore 238164",
-                              "165 Gangsa Road", "Unit 01-70", "Singapore 670165"}
+                              "88 Kemuning Road", "Unit 05-12", "Singapore 679999"}
     assert sorted(_detect(text, Category.PERSON)) == ["Declan Farrow", "Rowan Pryce"]
 
 

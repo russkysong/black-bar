@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+<meta name="google-site-verification" content="sLnJFJWsGQRFR6Nopx1Qdkc7K1fflX_CfF9jTATCfhA" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Black-Bar</title>
+  <meta name="description" content="Black-Bar processes documents on the computer that runs the app. This page states where files are stored, what is sent, and how long they are kept.">
+  <link rel="canonical" href="https://blackbar.pages.dev/how-documents-are-handled/">
+  <link rel="manifest" href="/manifest.json">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://blackbar.pages.dev/how-documents-are-handled/">
+  <meta property="og:title" content="How documents are handled — Black-Bar">
+  <meta property="og:description" content="Black-Bar processes documents on the computer that runs the app. This page states where files are stored, what is sent, and how long they are kept.">
+  <meta property="og:image" content="https://blackbar.pages.dev/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Black-Bar wordmark with redaction bar, ink on paper">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="How documents are handled — Black-Bar">
+  <meta name="twitter:description" content="Black-Bar processes documents on the computer that runs the app. This page states where files are stored, what is sent, and how long they are kept.">
+  <meta name="twitter:image" content="https://blackbar.pages.dev/og.png">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="../landing.css?v=20261121-1">
+  <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "98ec71df03534eaeaf5a1f7c012f5cae"}'></script><!-- End Cloudflare Web Analytics -->
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <nav aria-label="Primary">
+    <div class="wrap">
+      <a class="brand" href="../">
+        <svg aria-hidden="true" viewBox="0 0 22 22"><rect x="3" y="3" width="16" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M6 11h10" stroke="currentColor" stroke-width="5"/></svg>
+        Black-Bar
+      </a>
+      <div class="links">
+        <a href="https://codeberg.org/russkysong/black-bar">Codeberg</a>
+      </div>
+    </div>
+  </nav>
+
+  <main id="main" class="wrap facts" tabindex="-1">
+    <h1>How documents are handled</h1>
+    <p>Black-Bar processes documents on the computer that runs the app. Detection, OCR, redaction, and export checks all run there.</p>
+    <p>This public site does not accept document uploads. The walkthrough uses a fixed sample agreement and runs in the browser. A document is not uploaded to a russkysong server.</p>
+
+    <h2>The local app</h2>
+    <p>Install and run Black-Bar on your computer, then open <a href="http://127.0.0.1:8000">http://127.0.0.1:8000</a>. The review UI sends the file only to that local server. By default the server binds to 127.0.0.1. It answers only local addresses and refuses requests from other sites.</p>
+    <p>Accepted formats: PDF; Word (<code>.doc</code>, <code>.docx</code>); PowerPoint (<code>.pptx</code>); Excel (<code>.xlsx</code>); Hangul (<code>.hwp</code>, <code>.hwpx</code>); HTML; Markdown; and PNG, JPEG, TIFF, BMP, GIF, and WebP images. Legacy Word and Hangul are converted on the same machine with LibreOffice.</p>
+
+    <h2>What is stored</h2>
+    <p>Each document is written under a folder in <code>.redactor-sessions/</code>, in the directory where the server is started. That folder holds the original file, review state, previews, and exports. Exports can include a redacted PDF, <code>manifest.json</code>, <code>receipt.json</code>, and, in Pseudonyms style, <code>legend.json</code>.</p>
+    <p>Those session files remain until the session is deleted. The app’s New control deletes the current session’s workdir (original, state, previews, and exports). Black-Bar does not expire sessions on a timer.</p>
+    <p>The pseudonym vault is stored separately at <code>~/.config/blackbar/pseudonyms.json</code> and is kept across documents. The watchlist is stored as <code>watchlist.json</code> in the sessions directory and is also kept across documents.</p>
+    <p><code>manifest.json</code> and <code>legend.json</code> contain original values. <code>receipt.json</code> records the output PDF hash and a summary of checks and review counts. It does not include source text or the filename.</p>
+
+    <h2>Export</h2>
+    <p>Export removes accepted text and destroys pixels in accepted image regions, then checks the result. A failed check refuses the export. PDF metadata, attachments, bookmarks, links, and annotations are removed. The checks cover the redactions you accepted.</p>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <a href="https://www.russkysong.com/">russkysong</a>
+      <div class="links">
+        <a href="./">How documents are handled</a>
+        <a href="https://dualdraft.pages.dev/">DualDraft</a>
+        <a href="https://codeberg.org/russkysong/black-bar">Codeberg</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

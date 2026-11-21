@@ -13,6 +13,7 @@ HOME_TITLE = "Black-Bar"
 
 
 @pytest.mark.parametrize("page,title", [
+    ("site/how-documents-are-handled/index.html", "Black-Bar"),
     ("site/walkthrough/index.html", "Black-Bar"),
     ("site/demo/index.html", "Black-Bar"),
     ("frontend/index.html", "Black-Bar"),

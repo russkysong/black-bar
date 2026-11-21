@@ -148,3 +148,9 @@ footer { border-top: 1px solid #dcd9cf; border-bottom: 0; padding: 20px 0; color
   .image-caption { justify-content: flex-start; }
   .seg-label { display: none; }
 }
+
+.facts { padding: clamp(36px, 6vw, 76px) 0 48px; }
+.facts h1 { max-width: 20ch; }
+.facts h2 { margin-top: 28px; }
+.facts p { max-width: 66ch; color: #3f3d36; }
+.facts code { font-size: 0.92em; }

@@ -761,3 +761,14 @@ def test_region_glossed_with_an_acronym_is_a_jurisdiction():
     assert kinds.get("유럽 경제 지역") is Category.JURISDICTION, kinds
     assert kinds.get("EEA") is Category.JURISDICTION, kinds
     assert kinds.get("유럽 의약품 기구") is Category.ORG, kinds
+
+
+def test_model_org_that_is_a_jurisdiction_elsewhere_takes_that_type():
+    text = (
+        "If the Services include processing of personal data within the European Economic Area "
+        "(EEA), the Parties agree to the terms.\n"
+        "서비스가 유럽 경제 지역(EEA) 내에서 개인정보의 처리를 포함한다면 당사자들은 합의한다.\n"
+    )
+    engine = build_engine("deterministic", Settings(gliner_enabled=False, presidio_enabled=False))
+    eea = [s.category for s in engine.detect(text) if s.text == "EEA"]
+    assert eea == [Category.JURISDICTION, Category.JURISDICTION], eea

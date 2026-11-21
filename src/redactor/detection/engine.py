@@ -387,9 +387,14 @@ def retype_named_people(spans: list[TextSpan]) -> list[TextSpan]:
     from redactor.detection.patterns import _INSTITUTION_STEM_TAILS, _ORG_SUFFIX_WORDS
 
     people = {s.text for s in spans if s.category is Category.PERSON and not re.search(r"\s[&+]\s", s.text)}
+    # A model ORG whose exact text is a jurisdiction elsewhere ("EEA" beside
+    # "유럽 경제 지역(EEA)") is that place.
+    places = {s.text for s in spans if s.category is Category.JURISDICTION}
     org_words = _ORG_SUFFIX_WORDS | _INSTITUTION_STEM_TAILS
     out = []
     for s in spans:
+        if s.category is Category.ORG and s.text in places and set(s.sources) == {Source.NER}:
+            s = s.model_copy(update={"category": Category.JURISDICTION})
         # Names joined by "&" or "+" are a firm ("Estopinal & Associates").
         if s.category is Category.PERSON and re.search(r"\s[&+]\s", s.text):
             s = s.model_copy(update={"category": Category.ORG})

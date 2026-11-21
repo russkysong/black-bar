@@ -752,3 +752,12 @@ def test_korean_rendering_of_a_company_and_an_acronym_gloss_are_not_people():
         assert phrase not in people, people
     assert {"블루노트 헬스", "시네오스 헬스", "유럽 의약품 기구", "EMA"} <= orgs, orgs
     assert {"홍길동", "Hong Gildong"} <= people, people
+
+
+def test_region_glossed_with_an_acronym_is_a_jurisdiction():
+    text = "서비스가 유럽 경제 지역(EEA) 내에서 처리되면 유럽 의약품 기구 (EMA)에 보고한다.\n"
+    engine = build_engine("deterministic", Settings(gliner_enabled=False, presidio_enabled=False))
+    kinds = {s.text: s.category for s in engine.detect(text)}
+    assert kinds.get("유럽 경제 지역") is Category.JURISDICTION, kinds
+    assert kinds.get("EEA") is Category.JURISDICTION, kinds
+    assert kinds.get("유럽 의약품 기구") is Category.ORG, kinds

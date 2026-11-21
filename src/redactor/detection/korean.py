@@ -22,6 +22,8 @@ _KOREAN_SURNAMES = frozenset(
     "김이박최정강조윤장임한오서신권황안송전홍유고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용"
 )
 # Nouns that name the document, not a party ("계약과 당사자 간에").
+# Words that end a region's name ("유럽 경제 지역", "자유무역 구역").
+_KOREAN_REGION_TAILS = frozenset({"지역", "구역", "지대", "권역"})
 _KOREAN_DOCUMENT_NOUNS = frozenset({"계약", "본계약", "계약서", "기본계약", "협약", "약정", "합의", "합의서", "규정", "조건"})
 _KOREAN_ORG_PREFIXES = (
     "주식회사", "유한회사", "합자회사", "합명회사", "법무법인", "법률사무소",
@@ -1263,8 +1265,12 @@ class KoreanDetector:
             # An initialism glosses an agency or a term ("유럽 의약품 기구 (EMA)"),
             # never a person's name.
             # A capitalized romanization ("미미 (MIMI)") sounds like its Hangul.
-            category = (Category.ORG if re.fullmatch(r"[A-Z]{2,6}", match.group(2).strip())
-                        and not _sounds_alike(match.group(1), match.group(2)) else Category.PERSON)
+            # A region ("유럽 경제 지역 (EEA)") is a place, not an organization.
+            category = Category.PERSON
+            if (re.fullmatch(r"[A-Z]{2,6}", match.group(2).strip())
+                    and not _sounds_alike(match.group(1), match.group(2))):
+                category = (Category.JURISDICTION if match.group(1).split()[-1] in _KOREAN_REGION_TAILS
+                            else Category.ORG)
             spans.append(pair_span(*name_part(*match.span(1), match.group(2)), category))
             if not latin_is_caption(match.group(2), match):
                 spans.append(_span(text, match, 2, category, 0.95, Source.STRUCTURE))

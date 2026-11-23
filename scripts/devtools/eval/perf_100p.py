@@ -6,7 +6,7 @@ mode on the target M4 16GB: <= 8 min wall clock, <= 10 GB RAM, no crash.
 Measures the whole pipeline — index, hybrid detect, locate, apply, verify —
 and samples this process's peak RSS.
 
-Usage: .venv/bin/python scripts/eval/perf_100p.py [--pages 100] [--mode enhanced]
+Usage: .venv/bin/python scripts/devtools/eval/perf_100p.py [--pages 100] [--mode enhanced]
 """
 
 from __future__ import annotations
@@ -18,9 +18,9 @@ import threading
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "src"))
-sys.path.insert(0, str(REPO / "scripts" / "eval"))
+sys.path.insert(0, str(REPO / "scripts" / "devtools" / "eval"))
 
 import psutil  # noqa: E402
 

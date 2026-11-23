@@ -46,7 +46,7 @@ run "held-out pytest floors" \
   "$PY" -m pytest tests/test_detection.py tests/test_detection_korean.py -k held_out -q --tb=line
 
 run "language-accuracy held-out eval" \
-  "$PY" scripts/eval/run_eval.py --mode deterministic --corpus tests/corpus/held_out --recursive
+  "$PY" scripts/devtools/eval/run_eval.py --mode deterministic --corpus tests/corpus/held_out --recursive
 
 if [[ $SKIP_OCR -eq 1 ]]; then
   echo ""

@@ -78,3 +78,9 @@ secrets.json
 
 # Wrangler CLI cache (created if wrangler runs from this dir)
 .wrangler/
+
+# Local workspace docs (kept on disk; not for public clones)
+/AGENTS.md
+/CONSTITUTION.md
+/CONTEXT.md
+/RESEARCH_*.md

@@ -4,7 +4,7 @@ Builds a synthetic contract by tiling the corpus generator's MSA pages with
 varied entities, then times detect (per layer) and reports memory. Used for
 the Stage 4 30-page sample and scaled up by perf_100p.py in Stage 7.
 
-Usage: .venv/bin/python scripts/eval/perf_sample.py [--pages 30] [--mode enhanced]
+Usage: .venv/bin/python scripts/devtools/eval/perf_sample.py [--pages 30] [--mode enhanced]
 """
 
 from __future__ import annotations
@@ -15,9 +15,9 @@ import tempfile
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "src"))
-sys.path.insert(0, str(REPO / "scripts" / "corpus"))
+sys.path.insert(0, str(REPO / "scripts" / "devtools" / "corpus"))
 
 import fitz  # noqa: E402
 

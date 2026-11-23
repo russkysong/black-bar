@@ -32,7 +32,7 @@ def _ner_available() -> bool:
 
 @pytest.mark.skipif(
     not (CORPUS / "deal_deck.gt.json").exists(),
-    reason="office corpus missing — run scripts/corpus/gen_office.py",
+    reason="office corpus missing — run scripts/devtools/corpus/gen_office.py",
 )
 @pytest.mark.skipif(not _ner_available(), reason="spaCy en_core_web_md not installed")
 @pytest.mark.parametrize("stem,kind", CASES)

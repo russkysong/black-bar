@@ -1,5 +1,12 @@
+"""Owner-only checks for pytest CI shard helpers (not collected by default)."""
+import sys
+from pathlib import Path
+
 import pytest
-from conftest import parse_shard, shard_split
+
+_ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(_ROOT / "tests"))
+from conftest import parse_shard, shard_split  # noqa: E402
 
 
 @pytest.mark.parametrize("total", [1, 2, 3])

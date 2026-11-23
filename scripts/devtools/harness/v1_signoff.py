@@ -25,7 +25,7 @@ from redactor.models import ProposalStatus
 from redactor.office.convert import proof_available_for
 from redactor.session.store import SessionStore
 
-CORPUS = Path(__file__).parent / "corpus"
+CORPUS = Path(__file__).resolve().parents[3] / "tests" / "corpus"
 
 
 def _gt_values(gt_file: Path) -> list[str]:

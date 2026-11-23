@@ -12,7 +12,7 @@ entity — including ALL-CAPS headings ("DELIVERABLES"). ALL-CAPS letterhead
 names still count because the token test is case-folded.
 
 The common-word set is materialized from spaCy's vocabulary (see
-scripts/corpus/gen_common_words.py) and shipped gzipped, so this filter works
+scripts/devtools/corpus/gen_common_words.py) and shipped gzipped, so this filter works
 in every detection mode without loading spaCy.
 """
 

@@ -7,7 +7,7 @@ manifest. The manifest lets an independent adversarial audit probe the redacted
 artifacts for recoverable sensitive tokens without re-running the pipeline.
 
 Usage:
-    .venv/bin/python scripts/eval/signoff_artifacts.py <out_dir>
+    .venv/bin/python scripts/devtools/eval/signoff_artifacts.py <out_dir>
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from redactor.evaluation import read_canonical_text
 from redactor.models import ProposalStatus
 from redactor.session.store import SessionStore
 
-CORPUS = Path(__file__).resolve().parents[2] / "tests" / "corpus"
+CORPUS = Path(__file__).resolve().parents[3] / "tests" / "corpus"
 
 REPRESENTATIVE = {
     "pdf": "pdf/nda_two_party",

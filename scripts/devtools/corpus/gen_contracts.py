@@ -10,7 +10,7 @@ GT v2 format:
   {"spans": [{"text", "category", "occurrences": [{"page", "count"}]}],
    "negatives": ["...", ...]}
 
-Run:  .venv/bin/python scripts/corpus/gen_contracts.py
+Run:  .venv/bin/python scripts/devtools/corpus/gen_contracts.py
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from pathlib import Path
 
 import fitz
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "src"))
 
 from redactor.pdf.document import PdfDocument  # noqa: E402

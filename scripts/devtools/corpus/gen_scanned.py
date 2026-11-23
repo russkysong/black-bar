@@ -6,7 +6,7 @@ tests/corpus/scanned, with the GT copied verbatim — so the eval measures the
 full OCR + detection chain against the same ground truth the text corpus
 uses. Deterministic: re-running reproduces identical fixtures.
 
-Run:  .venv/bin/python scripts/corpus/gen_scanned.py
+Run:  .venv/bin/python scripts/devtools/corpus/gen_scanned.py
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import fitz
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "src"))
 
 SRC_DIR = REPO / "tests" / "corpus" / "pdf"

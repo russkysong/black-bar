@@ -20,7 +20,7 @@ from redactor.pdf.redact import _normalize, apply_redactions, verify_absent
 CORPUS = Path(__file__).parent / "corpus" / "pdf"
 GT_FILES = sorted(CORPUS.glob("*.gt.json"))
 
-assert GT_FILES, "labeled corpus missing — run scripts/corpus/gen_contracts.py"
+assert GT_FILES, "labeled corpus missing — run scripts/devtools/corpus/gen_contracts.py"
 
 
 def _redact_everything(pdf_path: Path, gt: dict, out_path: Path) -> int:

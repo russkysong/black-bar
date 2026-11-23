@@ -345,7 +345,7 @@ SCANNED_CORPUS = Path(__file__).parent / "corpus" / "scanned"
 
 @pytest.mark.skipif(
     not (SCANNED_CORPUS / "nda_two_party_scanned.gt.json").exists(),
-    reason="scanned corpus missing — run scripts/corpus/gen_scanned.py",
+    reason="scanned corpus missing — run scripts/devtools/corpus/gen_scanned.py",
 )
 def test_scanned_corpus_recall_gate():
     """OCR + deterministic detection on the rasterized corpus: recall >= 0.85,

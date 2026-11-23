@@ -1,9 +1,9 @@
 """Run the detection eval against the labeled corpus.
 
 Usage:
-  .venv/bin/python scripts/eval/run_eval.py --mode regex          # patterns only
-  .venv/bin/python scripts/eval/run_eval.py --mode deterministic  # + spaCy NER
-  .venv/bin/python scripts/eval/run_eval.py --mode enhanced       # + optional local detectors
+  .venv/bin/python scripts/devtools/eval/run_eval.py --mode regex          # patterns only
+  .venv/bin/python scripts/devtools/eval/run_eval.py --mode deterministic  # + spaCy NER
+  .venv/bin/python scripts/devtools/eval/run_eval.py --mode enhanced       # + optional local detectors
 
 Gates (per mydocs/stages/02-plan/output/task_m02_2.md, regex gate added in task #4):
   regex:         recall >= 0.80
@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "src"))
 
 from redactor.detection.engine import build_engine  # noqa: E402

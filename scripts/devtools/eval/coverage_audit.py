@@ -2,8 +2,8 @@
 """Coverage audit with document-redactor-style ship gate.
 
 Usage:
-    python scripts/eval/coverage_audit.py [--mode deterministic] [--corpus tests/corpus]
-    python scripts/eval/coverage_audit.py --doc path/to/file.pdf --gt path/to/file.gt.json
+    python scripts/devtools/eval/coverage_audit.py [--mode deterministic] [--corpus tests/corpus]
+    python scripts/devtools/eval/coverage_audit.py --doc path/to/file.pdf --gt path/to/file.gt.json
 
 Exit 0 when recall >= 90% and precision >= 70%; exit 1 otherwise.
 """
@@ -15,7 +15,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 
 from redactor.detection.engine import build_engine  # noqa: E402

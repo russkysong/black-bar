@@ -6,7 +6,7 @@ parts the prior-generation code missed (notes especially).
 GT format (office): {"expected": [{"text", "category"}], "negatives": [...]}.
 Deterministic — re-running reproduces identical fixtures.
 
-Run:  .venv/bin/python scripts/corpus/gen_office.py
+Run:  .venv/bin/python scripts/devtools/corpus/gen_office.py
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from openpyxl import Workbook
 from pptx import Presentation
 from pptx.util import Inches
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 OUT = REPO / "tests" / "corpus" / "office"
 
 # Shared entity set (so cross-format vault behavior is exercisable).

@@ -5,14 +5,14 @@ would be flaky. The deterministic CI gate is the programmatic end-to-end test
 in tests/test_office_images.py (asserts OCR-robust digit content + re-OCR
 safety). This script is for hand-checking the embedded-image flow in the UI.
 
-Run:  .venv/bin/python scripts/corpus/gen_image_office.py
+Run:  .venv/bin/python scripts/devtools/corpus/gen_image_office.py
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 OUT = REPO / "tests" / "corpus" / "office_images"
 
 

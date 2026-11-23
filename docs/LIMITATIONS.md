@@ -20,6 +20,6 @@ Honest limits of Black-Bar v0.2. Not exhaustive; see README for detail.
 
 ## Extraction safety
 
-Export refuses when independent extractors show accepted occurrences were not removed, or when prohibited PDF carriers remain. Detection can still miss sensitive content. The manifest and legend contain originals and must remain private; the separate verification receipt omits original text. Fresh independent detection and usability validation remains pending (see [VALIDATION.md](VALIDATION.md)).
+Export refuses when independent extractors show accepted occurrences were not removed, or when prohibited PDF carriers remain. Detection can still miss sensitive content. The manifest and legend contain originals and must remain private; the separate verification receipt omits original text.
 
 **Staged verify policy:** `fitz` extractors (get_text, search_for, metadata/carriers) always run. `pdfminer` runs only when the fitz stage reported no leaks, as a confirmatory second extractor. A **safe** export still requires that confirmatory pdfminer pass — skipping pdfminer after a fitz failure does not weaken the gate (export is already refused); skipping pdfminer after a clean fitz result would weaken it and is not done.

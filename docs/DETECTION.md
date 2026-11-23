@@ -26,7 +26,7 @@ Measured 2026-07-11 (`pytest tests/test_detection.py -k held_out`):
 
 The first measurement (2026-07-10) came in at 0.805 recall / 0.818 precision at Standard — below the gate — with the gaps concentrated in non-US addresses (3/12), non-US org suffixes (K.K., B.V., OOO, Pte. Ltd., N.A. tagged person), and unlabeled identifiers (company numbers, UK sort codes, BICs). Those gaps were closed in the detector (postal-code-anchored address rules, suffix recategorization, cue-anchored identifier rules — not by softening the corpus), bringing Standard to the numbers above while the in-distribution corpus stayed at 1.000 / 1.000.
 
-The regression gate (`tests/test_detection.py::test_held_out_recall_floor`, historical name retained) enforces recall ≥ 0.85 / precision ≥ 0.70 at Standard. Do not soften labels to pass it. New failure cases belong here as regression coverage. A fresh, frozen evaluation with an independent reviewer is required before making a generalization claim; follow [VALIDATION.md](VALIDATION.md). None of these scores measures whether a lawyer can complete review without assistance.
+The regression gate (`tests/test_detection.py::test_held_out_recall_floor`, historical name retained) enforces recall ≥ 0.85 / precision ≥ 0.70 at Standard. Do not soften labels to pass it. New failure cases belong here as regression coverage.
 
 ## Sensitivity (separate)
 

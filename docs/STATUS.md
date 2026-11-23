@@ -9,8 +9,7 @@
 | Local LLM / Ollama detection | **Removed** — ignore older planning docs that describe Ollama layers |
 | Export gate | Dual extractors (PDF); Office adds native re-read + image re-OCR |
 | macOS signed app | Deferred (unsigned builds are a bad first impression) |
-| Regression corpus gate | Historical Standard score: 1.000 recall / 0.929 precision on 15 fixtures (2026-07-11). The detector was tuned against these failures; this is not an untouched generalization result. See [DETECTION.md](DETECTION.md) |
-| Independent generalization / first-user validation | Not established by the regression scores. See [validation protocol](VALIDATION.md) |
+| Regression corpus gate | Historical Standard score: 1.000 recall / 0.929 precision on 15 fixtures (2026-07-11). The detector was tuned against these failures; treat the score as a regression floor, not a marketing claim. See [DETECTION.md](DETECTION.md) |
 
 Older planning audits (2026-06-02 FINAL, etc.) describe a pre-corpus stub. Prefer this file and the pytest suite for current truth.
 

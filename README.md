@@ -106,9 +106,8 @@ use `redactor serve`.
 
 The Python engine and CLI live in `src/redactor/`, and the React review UI
 lives in `frontend/`. The regression corpus tracks detection and export behavior.
-Independent accuracy and first-user validation are tracked separately.
 
-[Product status](docs/STATUS.md) · [Validation protocol](docs/VALIDATION.md)
+[Product status](docs/STATUS.md)
 
 ## License
 

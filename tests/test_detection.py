@@ -1780,9 +1780,7 @@ def _held_out_has_docs() -> bool:
 @pytest.mark.skipif(not _held_out_has_docs(), reason="no held-out corpus docs yet")
 @pytest.mark.skipif(not _ner_available(), reason="spaCy en_core_web_md not installed")
 def test_held_out_recall_floor():
-    """Regression floor on fixtures that have informed detector tuning.
-    This is not an untouched generalization estimate; see docs/VALIDATION.md.
-    """
+    """Regression floor on fixtures that have informed detector tuning."""
     from redactor.evaluation import evaluate_corpus
 
     engine = build_engine("deterministic")

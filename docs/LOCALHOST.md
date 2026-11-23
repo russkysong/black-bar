@@ -1,7 +1,7 @@
 # Run Black-Bar locally
 
 **Supported app path:** localhost browser app (`redactor serve`).  
-Setup currently requires developer tools (clone, venv, spaCy model, frontend build). Setup time for a first-time lawyer has not yet been measured.
+Setup currently requires developer tools (clone, venv, spaCy model, frontend build).
 
 Documents never leave this machine. The public site has a browser walkthrough; use this path for real confidential work.
 
@@ -58,8 +58,7 @@ search-and-redact for a term you want removed. Preview, export, and open the
 downloaded PDF to check the result. Change a decision and confirm that a fresh
 export is required. Keep the manifest and legend private, even during practice.
 
-This is practice on known development data, not an independent accuracy test.
-For the first independent lawyer session, use [the validation protocol](VALIDATION.md).
+This is practice on known development data.
 
 ## Dependency status in the UI
 

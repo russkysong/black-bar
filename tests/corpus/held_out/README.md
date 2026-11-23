@@ -1,10 +1,9 @@
 # Regression corpus (historical directory name: held_out)
 
-These documents have informed pattern/NER tuning. They now measure
-regressions, **not untouched generalization**. Keep the directory name for
+These documents have informed pattern/NER tuning. They measure
+regressions against known fixtures. Keep the directory name for
 compatibility. Add authorized failure cases alongside matching
 `{stem}.gt.json` labels; do not commit confidential client documents.
-For an independent evaluation, follow [the validation protocol](../../../docs/VALIDATION.md).
 
 ## What belongs here
 
@@ -36,4 +35,4 @@ Add docs, then run:
 
     python -m pytest tests/test_detection.py -k held_out -q
 
-to check regression coverage. Passing is not a generalization sign-off.
+to check regression coverage.

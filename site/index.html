@@ -22,8 +22,8 @@
   <meta name="twitter:image" content="https://blackbar.pages.dev/og.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="landing.css?v=20261124-1">
-  <script src="walkthrough.js?v=20261124-1" defer></script>
+  <link rel="stylesheet" href="landing.css?v=20261125-1">
+  <script src="walkthrough.js?v=20261125-1" defer></script>
   <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "98ec71df03534eaeaf5a1f7c012f5cae"}'></script><!-- End Cloudflare Web Analytics -->
 </head>
 <body>
@@ -45,7 +45,7 @@
   <main id="main" class="wrap" tabindex="-1">
     <header class="hero home-hero">
       <div class="hero-copy">
-        <h1>Redact sensitive documents on your computer.</h1>
+        <h1>Redact <span class="struck">sensitive</span> documents on your computer.</h1>
         <div>
           <p class="intro">
             Find sensitive details and choose what to redact. Black-Bar permanently removes the text and pixels, then checks the export. Everything stays on your computer.
@@ -58,14 +58,36 @@
         </div>
       </div>
       <figure class="hero-preview">
-        <a href="assets/workspace-review-2560.webp" target="_blank" rel="noopener" aria-label="View full workspace image (opens in a new tab)">
+        <a href="assets/workspace-blackline-2560.webp" target="_blank" rel="noopener" aria-label="View full workspace image (opens in a new tab)">
           <span class="workspace-crop">
-            <img src="assets/workspace-review-1280.webp" srcset="assets/workspace-review-1280.webp 1280w, assets/workspace-review-2560.webp 2560w" sizes="(max-width: 1159px) calc(100vw - 36px), 1080px" alt="Black-Bar workspace showing redaction suggestions, a document preview, and export controls" width="1280" height="800" fetchpriority="high">
+            <img src="assets/workspace-blackline-1280.webp" srcset="assets/workspace-blackline-1280.webp 1280w, assets/workspace-blackline-2560.webp 2560w" sizes="(max-width: 1199px) calc(100vw - 36px), 1120px" alt="Black-Bar review workspace on a sample NDA: findings list with red change bars for open items and struck-through accepted items, the document with black redaction bars and margin change bars, and the export checklist" width="1280" height="800" fetchpriority="high">
           </span>
           <span class="image-caption">View full workspace image</span>
         </a>
       </figure>
     </header>
+
+    <section class="states" aria-labelledby="states-heading">
+      <h2 id="states-heading">Review it like a blackline.</h2>
+      <p>Every detection is a marked change. You decide each one, and nothing is removed until you accept it.</p>
+      <ol class="state-list">
+        <li class="open">
+          <p class="state-sample"><span class="mark">Kim Min-ji</span></p>
+          <h3>Open</h3>
+          <p>Detected and waiting for you. A red change bar marks it in the list and beside its line on the page.</p>
+        </li>
+        <li class="accepted">
+          <p class="state-sample"><span class="gone">Hanul Bio Co., Ltd.</span></p>
+          <h3>Accepted</h3>
+          <p>Struck through and shown as a black bar. Accept, reject, or undo with a click or a key.</p>
+        </li>
+        <li class="exported">
+          <p class="state-sample"><span class="bar" role="img" aria-label="Redacted"></span></p>
+          <h3>Exported</h3>
+          <p>Export removes the accepted text and pixels, then checks the file. A failed check refuses the export.</p>
+        </li>
+      </ol>
+    </section>
 
     <section class="walkthrough" id="walkthrough" aria-labelledby="walkthrough-heading">
       <h2 id="walkthrough-heading">Try it online on a fixed sample</h2>

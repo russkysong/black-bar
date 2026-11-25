@@ -5,9 +5,9 @@ import { exportReadinessLines } from '../lib/exportReadiness'
 import { IconAlert, IconCheck, IconDownload, IconLock } from './icons'
 
 const MODE_LABEL: Record<string, string> = {
-  box: 'Black box',
-  label: 'Alias labels',
-  replace: 'Pseudonyms',
+  box: 'Black out',
+  label: 'Label',
+  replace: 'Replace',
 }
 
 /**
@@ -119,8 +119,8 @@ export function ExportPanel() {
       <div className="export-footer">
         {exportMode === 'replace' && (
           <p className="hint export-hint">
-            Pseudonyms: same original → same fake on this machine. The legend
-            maps fakes back to originals — <strong>never share it with the
+            Replace: the same original always gets the same stand-in on this machine. The legend
+            maps stand-ins back to originals — <strong>never share it with the
             redacted file</strong>. Style is set on the document viewer.
           </p>
         )}

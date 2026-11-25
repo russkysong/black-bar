@@ -22,7 +22,7 @@
   <meta name="twitter:image" content="https://blackbar.pages.dev/og.png">
   <link rel="icon" type="image/svg+xml" href="../favicon.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="../landing.css?v=20261125-1">
+  <link rel="stylesheet" href="../landing.css?v=20261126-1">
   <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "98ec71df03534eaeaf5a1f7c012f5cae"}'></script><!-- End Cloudflare Web Analytics -->
 </head>
 <body>
@@ -49,7 +49,7 @@
     <p>Accepted formats: PDF; Word (<code>.doc</code>, <code>.docx</code>); PowerPoint (<code>.pptx</code>); Excel (<code>.xlsx</code>); Hangul (<code>.hwp</code>, <code>.hwpx</code>); HTML; Markdown; and PNG, JPEG, TIFF, BMP, GIF, and WebP images. Legacy Word and Hangul are converted on the same machine with LibreOffice.</p>
 
     <h2>What is stored</h2>
-    <p>Each document is written under a folder in <code>.redactor-sessions/</code>, in the directory where the server is started. That folder holds the original file, review state, previews, and exports. Exports can include a redacted PDF, <code>manifest.json</code>, <code>receipt.json</code>, and, in Pseudonyms style, <code>legend.json</code>.</p>
+    <p>Each document is written under a folder in <code>.redactor-sessions/</code>, in the directory where the server is started. That folder holds the original file, review state, previews, and exports. Exports can include a redacted PDF, <code>manifest.json</code>, <code>receipt.json</code>, and, in Replace style, <code>legend.json</code>.</p>
     <p>Those session files remain until the session is deleted. The app’s New control deletes the current session’s workdir (original, state, previews, and exports). Black-Bar does not expire sessions on a timer.</p>
     <p>The pseudonym vault is stored separately at <code>~/.config/blackbar/pseudonyms.json</code> and is kept across documents. The watchlist is stored as <code>watchlist.json</code> in the sessions directory and is also kept across documents.</p>
     <p><code>manifest.json</code> and <code>legend.json</code> contain original values. <code>receipt.json</code> records the output PDF hash and a summary of checks and review counts. It does not include source text or the filename.</p>

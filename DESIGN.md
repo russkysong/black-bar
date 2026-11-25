@@ -300,7 +300,7 @@ Gently rounded and consistent: 6px for buttons, inputs, notices and panels insid
 ### Page overlay (signature)
 - **Proposed span:** crimson wash with a 2px crimson underline; high sensitivity uses the stronger wash; review-sensitivity uses a dashed crimson underline.
 - **Accepted span:** a solid ink box that wipes in left to right (260ms).
-- **Alias / pseudonym:** an opaque white cover with the full substitute text and a blue insertion underline.
+- **Label / Replace styles:** an opaque white cover with the full substitute text and a blue insertion underline.
 - **Margin change bar:** a 3px bar 16px left of the page edge for every finding; ink when accepted, widening to 5px insertion blue when selected.
 
 ### Export pane

@@ -39,9 +39,9 @@ censored file, and editing part of an Excel formula cell can turn it into text.
 2. **Review.** Accept or reject proposals, search for matter-specific terms
    and redact their occurrences, draw or resize boxes, and preview the result
    next to the original.
-3. **Choose a style.** Use **Black box** for visual removal in PDFs and
-   `[REDACTED]` in editable text, **Alias labels** for labels such as
-   “Person 1,” or **Pseudonyms** for realistic replacements. The local
+3. **Choose a style.** Use **Black out** for visual removal in PDFs and
+   `[REDACTED]` in editable text, **Label** for labels such as
+   “Person 1,” or **Replace** for realistic stand-ins. The local
    pseudonym vault keeps replacements consistent across documents. Accepted
    regions in embedded Office images are box-redacted in every style.
 4. **Export.** PyMuPDF and pdfminer.six check for accepted text in the PDF.

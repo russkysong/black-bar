@@ -64,18 +64,18 @@ test('the status counts all redactions in the displayed agreement', () => {
   assert.equal(Number(count.textContent.match(/^\d+/)[0]), redactions);
 });
 
-test('pseudonyms keep parties distinct, repeated people stable, and phones complete', () => {
+test('Replace keeps parties distinct, repeated people stable, and phones complete', () => {
   const { outputs, buttons } = walkthrough();
   buttons[2].click();
   const full = outputs.map(output => output.innerHTML).join('');
-  const companies = [...full.matchAll(/title="Pseudonym for Organization">([^<]+)</g)].map(m => m[1]);
-  assert.equal(companies.length, 4);
-  assert.equal(new Set(companies).size, 2);
-  const people = [...full.matchAll(/title="Pseudonym for Person">([^<]+)</g)].map(m => m[1]);
-  assert.equal(people.length, 3);
+  const companies = [...full.matchAll(/title="Stand-in for Organization">([^<]+)</g)].map(m => m[1]);
+  assert.equal(companies.length, 7);
+  assert.equal(new Set(companies).size, 5);
+  const people = [...full.matchAll(/title="Stand-in for Person">([^<]+)</g)].map(m => m[1]);
+  assert.equal(people.length, 5);
   assert.equal(people[0], people[2]);
   assert.notEqual(people[0], people[1]);
-  assert.match(full, /title="Pseudonym for Phone">\(\d{3}\) \d{3}-\d{4}</);
+  assert.match(full, /title="Stand-in for Phone">\(\d{3}\) \d{3}-\d{4}</);
   assert.match(outputs[0].innerHTML, /Jordan Calder/);
 });
 
@@ -90,18 +90,18 @@ test('a detail can be revealed and redacted again across every occurrence and st
     assert.equal([...full.matchAll(/Marcus Webb/g)].length, 2);
     assert.ok(!full.includes('Beatrice Mwangi'));
     assert.ok(repeated.every(detail => !detail.pressed));
-    assert.match(count.textContent, /^14 of 16/);
+    assert.match(count.textContent, /^28 of 30/);
   }
   repeated[1].click();
   assert.ok(outputs.every(output => !output.innerHTML.includes('Marcus Webb')));
   assert.ok(repeated.every(detail => detail.pressed));
-  assert.match(count.textContent, /^16 of 16/);
+  assert.match(count.textContent, /^30 of 30/);
 });
 
 test('revealing every unique detail leaves the chosen content visible in every style', () => {
   const { outputs, buttons, details, count } = walkthrough();
   const unique = new Map(details.map(detail => [detail.getAttribute(), detail]));
-  assert.equal(unique.size, 13);
+  assert.equal(unique.size, 27);
   for (const detail of unique.values()) detail.click();
   for (const button of buttons) {
     button.click();
@@ -110,6 +110,6 @@ test('revealing every unique detail leaves the chosen content visible in every s
     assert.ok(full.includes('4839207615'));
     assert.ok(full.includes('94-3817260'));
     assert.ok(!/class="(?:redact|lbl|fake)"/.test(full));
-    assert.match(count.textContent, /^0 of 16/);
+    assert.match(count.textContent, /^0 of 30/);
   }
 });

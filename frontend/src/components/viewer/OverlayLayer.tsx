@@ -1,8 +1,8 @@
-import { memo, useCallback, useRef, useState } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { boxToPixels, clampRect, dragToRect, pixelsToBox } from '../../lib/coords'
 import type { PixelRect } from '../../lib/coords'
-import { fitOverlayText } from '../../lib/fitOverlayText'
+import { fitOverlayText, preferredFontSize, splitAcrossBoxes } from '../../lib/fitOverlayText'
 import { styleForBox, type PageTextRun } from '../../lib/pageTextStyle'
 import { useStore } from '../../state/store'
 import type { Proposal } from '../../types'
@@ -121,29 +121,38 @@ export const OverlayLayer = memo(function OverlayLayer({
             drag?.kind === 'resize' && drag.proposalId === p.id && drag.boxIndex === boxIndex
           const px = isDragged && drag ? drag.current : boxToPixels(box, scale)
           const selected = p.id === selectedId
-          // Multi-box (wrapped) spans: full substitute only on the first box —
-          // same as PDF export. Continuation boxes are opaque covers only so a
-          // long alias cannot blow past the right margin of a short line-end box.
+          // Label / Replace: the substitute stays inside the original box so it
+          // never covers neighbouring words. A wrapped span (one box per line)
+          // gets the substitute split across its lines, word by word.
           const styled = p.status === 'accepted' && exportMode !== 'box'
-          const styleText =
-            styled && boxIndex === 0 ? styleLabels[p.id] : undefined
-          const pdfStyle = styleText ? styleForBox(box, textRuns) : null
-          const maxWidthPx = Math.max(8, widthPx - px.left)
+          const fullText = styled ? styleLabels[p.id] : undefined
+          const pdfStyle = fullText ? styleForBox(box, textRuns) : null
+          const fontSizePx = preferredFontSize(
+            px.height,
+            pdfStyle ? pdfStyle.fontSizePt * scale : undefined,
+          )
+          const styleText = fullText
+            ? splitAcrossBoxes(
+                fullText,
+                p.boxes.map((b) => (b.x1 - b.x0) * scale),
+                fontSizePx,
+                pdfStyle?.fontFamily,
+              )[boxIndex] || undefined
+            : undefined
           const fitted = styleText
             ? fitOverlayText(styleText, px.width, px.height, {
-                fontSizePx: pdfStyle ? pdfStyle.fontSizePt * scale : undefined,
+                fontSizePx,
                 fontFamily: pdfStyle?.fontFamily,
-                maxWidthPx,
               })
             : null
           return (
             <div
               key={`${p.id}:${boxIndex}`}
-              className={boxClass(p, selected, styled, exportMode)}
+              className={`${boxClass(p, selected, styled, exportMode)}${styled && !styleText ? ' style-empty' : ''}`}
               style={{
                 left: px.left,
                 top: px.top,
-                width: fitted ? fitted.width : px.width,
+                width: px.width,
                 height: px.height,
               }}
               onMouseDown={(e) => {
@@ -151,21 +160,20 @@ export const OverlayLayer = memo(function OverlayLayer({
                 select(p.id)
               }}
               title={
-                styleText
-                  ? `${styleText} ← ${p.span ? p.span.text : 'manual redaction'}`
+                fullText
+                  ? `${fullText} ← ${p.span ? p.span.text : 'manual redaction'}`
                   : p.span
                     ? `${p.span.category}: ${p.span.text}`
                     : 'manual redaction'
               }
             >
               {styleText && fitted && (
-                <span
-                  className="box-style-label"
-                  aria-hidden="true"
-                  style={{ fontSize: `${fitted.fontSize}px`, fontFamily: fitted.fontFamily }}
-                >
-                  {styleText}
-                </span>
+                <FittedLabel
+                  text={styleText}
+                  fontSize={fitted.fontSize}
+                  fontFamily={fitted.fontFamily}
+                  boxWidth={px.width}
+                />
               )}
               {selected &&
                 HANDLES.map((handle) => (
@@ -266,4 +274,37 @@ function computeRect(
   if (h.includes('n')) top += dy
   if (h.includes('s')) bottom += dy
   return clampRect(dragToRect(left, top, right, bottom), pageW, pageH)
+}
+
+/**
+ * Substitute text inside a redaction box. Measures the rendered text and
+ * condenses it horizontally when it is still wider than the box, so the full
+ * string shows without covering the page's neighbouring words.
+ */
+function FittedLabel({
+  text, fontSize, fontFamily, boxWidth,
+}: { text: string; fontSize: number; fontFamily: string; boxWidth: number }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [scaleX, setScaleX] = useState(1)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const natural = el.scrollWidth
+    const room = Math.max(1, boxWidth - 2)
+    setScaleX(natural > room ? Math.max(0.4, room / natural) : 1)
+  }, [text, fontSize, fontFamily, boxWidth])
+  return (
+    <span
+      ref={ref}
+      className="box-style-label"
+      aria-hidden="true"
+      style={{
+        fontSize: `${fontSize}px`,
+        fontFamily,
+        transform: scaleX < 1 ? `scaleX(${scaleX})` : undefined,
+      }}
+    >
+      {text}
+    </span>
+  )
 }

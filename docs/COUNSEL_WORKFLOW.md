@@ -27,9 +27,9 @@ By default the UI expects **no pending proposals**. Export checks that accepted 
 
 | Style | Use when |
 |-------|----------|
-| Black box | Default visual redaction |
-| Alias labels | Need readable labels (Person 1) for the model |
-| Pseudonyms | Need realistic fake text; keep the legend offline |
+| Black out | Default visual redaction |
+| Label | Need readable labels (Person 1) for the model |
+| Replace | Need realistic stand-in text; keep the legend offline |
 
 ## 5. What to send to cloud AI
 

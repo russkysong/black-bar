@@ -91,9 +91,9 @@ export function PdfViewer() {
 
   const viewerTitle =
     exportMode === 'label'
-      ? 'Document · alias labels'
+      ? 'Document · labelled'
       : exportMode === 'replace'
-        ? 'Document · pseudonyms'
+        ? 'Document · replaced'
         : 'Original document'
 
   if (!meta) return null
@@ -105,9 +105,9 @@ export function PdfViewer() {
         <div className="segmented" role="radiogroup" aria-label="Redaction style on this page">
           {(
             [
-              { value: 'box' as const, label: 'Black box' },
-              { value: 'label' as const, label: 'Alias labels' },
-              { value: 'replace' as const, label: 'Pseudonyms' },
+              { value: 'box' as const, label: 'Black out' },
+              { value: 'label' as const, label: 'Label' },
+              { value: 'replace' as const, label: 'Replace' },
             ]
           ).map((m) => (
             <label key={m.value} className="segment" title={m.label}>

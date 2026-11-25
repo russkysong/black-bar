@@ -64,7 +64,7 @@
   var selected = new Set(Object.keys(fields));
   var occurrences = samples.flatMap(function (sample) { return sample.parts; }).filter(function (part) { return typeof part !== "string"; });
   var mode = "box";
-  var modeNames = { box: "Black bars", label: "Labels", fake: "Pseudonyms" };
+  var modeNames = { box: "Black out", label: "Label", fake: "Replace" };
 
   function esc(text) {
     return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -77,7 +77,7 @@
       if (!selected.has(part.key)) return esc(part.text);
       if (style === "box") return '<span class="redact" role="img" aria-label="Redacted ' + part.label + '" style="width:' + (part.text.length * 0.45) + 'em"></span>';
       if (style === "label") return '<span class="lbl">[' + part.label + ']</span>';
-      return '<span class="fake" title="Pseudonym for ' + part.label + '">' + esc(part.alias) + '</span>';
+      return '<span class="fake" title="Stand-in for ' + part.label + '">' + esc(part.alias) + '</span>';
     }).join("");
   }
 
@@ -89,7 +89,8 @@
       '<div class="surface" data-output="' + index + '"></div></div></div></details>';
   }
 
-  var onWalkthroughPage = /\/walkthrough\/?$/.test(location.pathname);
+  var pathname = typeof location !== "undefined" ? location.pathname : "";
+  var onWalkthroughPage = /\/walkthrough\/?$/.test(pathname);
   var installHref = onWalkthroughPage ? "../#start" : "#start";
   var handlingHref = onWalkthroughPage ? "../how-documents-are-handled/" : "how-documents-are-handled/";
 

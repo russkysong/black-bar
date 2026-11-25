@@ -3,6 +3,11 @@ export const OVERLAY_BODY_FONT =
   '"Times New Roman", Times, Batang, "Nanum Myeongjo", "Noto Serif KR", serif'
 
 const MIN_FONT_PX = 6
+/** Shrink at most this far before condensing horizontally instead. */
+const MIN_SHRINK = 0.82
+/** Horizontal condensing floor; below this the text is still drawn, never cut. */
+const MIN_SCALE_X = 0.45
+const PAD = 2
 
 let measureCtx: CanvasRenderingContext2D | null = null
 
@@ -14,54 +19,89 @@ function ctx(): CanvasRenderingContext2D | null {
   return measureCtx
 }
 
-function measureWidth(text: string, fontSize: number, fontFamily: string): number {
+export function measureWidth(text: string, fontSize: number, fontFamily: string): number {
   const c = ctx()
   if (!c) return text.length * fontSize * 0.55
   c.font = `400 ${fontSize}px ${fontFamily}`
   return c.measureText(text).width
 }
 
+export function preferredFontSize(boxHeightPx: number, fontSizePx?: number): number {
+  return fontSizePx && fontSizePx > 0
+    ? fontSizePx
+    : Math.max(7, Math.min(16, boxHeightPx * 0.78))
+}
+
 /**
- * Lay out substitute text for a redaction span.
- * Prefer the PDF-matched font size; never ellipsize. Widen within `maxWidthPx`
- * when the substitute is longer; if still too long, shrink down to a floor.
+ * Lay out substitute text inside a redaction box.
+ *
+ * The cover never grows past the original box: a wider cover would hide the
+ * neighbouring words of the page. Longer substitutes first shrink slightly
+ * (down to MIN_SHRINK of the page's size), then condense horizontally with
+ * `scaleX`. The full string is always drawn; nothing is ellipsized.
  */
 export function fitOverlayText(
   text: string,
   boxWidthPx: number,
   boxHeightPx: number,
-  opts?: { fontSizePx?: number; fontFamily?: string; maxWidthPx?: number },
-): { fontSize: number; width: number; fontFamily: string } {
+  opts?: { fontSizePx?: number; fontFamily?: string },
+): { fontSize: number; width: number; fontFamily: string; scaleX: number } {
   const fontFamily = opts?.fontFamily || OVERLAY_BODY_FONT
-  const pad = 2
-  const preferred =
-    opts?.fontSizePx && opts.fontSizePx > 0
-      ? opts.fontSizePx
-      : Math.max(7, Math.min(16, boxHeightPx * 0.78))
-  const cap =
-    opts?.maxWidthPx != null && opts.maxWidthPx > 0 ? opts.maxWidthPx : null
+  const preferred = preferredFontSize(boxHeightPx, opts?.fontSizePx)
+  // Canvas measurement can run a few percent narrower than the rendered
+  // glyphs, so keep a small safety margin inside the box.
+  const room = Math.max(1, (boxWidthPx - PAD) * 0.95)
 
-  const atPreferred = measureWidth(text, preferred, fontFamily) + pad
-  if (atPreferred <= boxWidthPx) {
-    return { fontSize: preferred, width: boxWidthPx, fontFamily }
-  }
-  if (cap == null || atPreferred <= cap) {
-    return { fontSize: preferred, width: Math.max(boxWidthPx, atPreferred), fontFamily }
+  const atPreferred = measureWidth(text, preferred, fontFamily)
+  if (atPreferred <= room) {
+    return { fontSize: preferred, width: boxWidthPx, fontFamily, scaleX: 1 }
   }
 
-  // Hit the page edge: keep the full string by shrinking type, not spilling.
-  const fitWidth = Math.max(boxWidthPx, cap)
-  let lo = MIN_FONT_PX
-  let hi = preferred
-  let best = MIN_FONT_PX
-  while (lo <= hi) {
-    const mid = (lo + hi) / 2
-    if (measureWidth(text, mid, fontFamily) + pad <= fitWidth) {
-      best = mid
-      lo = mid + 0.25
-    } else {
-      hi = mid - 0.25
+  const floor = Math.max(MIN_FONT_PX, preferred * MIN_SHRINK)
+  // Width scales linearly with size, so the fitting size is direct.
+  const fitting = preferred * (room / atPreferred)
+  if (fitting >= floor) {
+    return { fontSize: fitting, width: boxWidthPx, fontFamily, scaleX: 1 }
+  }
+
+  const atFloor = measureWidth(text, floor, fontFamily)
+  const scaleX = Math.max(MIN_SCALE_X, Math.min(1, room / atFloor))
+  return { fontSize: floor, width: boxWidthPx, fontFamily, scaleX }
+}
+
+/**
+ * Split a substitute across the boxes of a wrapped span (one box per line),
+ * greedily by words at the page's font size. The last box takes whatever is
+ * left, so no word is dropped; boxes beyond the words stay empty.
+ */
+export function splitAcrossBoxes(
+  text: string,
+  boxWidthsPx: number[],
+  fontSizePx: number,
+  fontFamily: string = OVERLAY_BODY_FONT,
+): string[] {
+  if (boxWidthsPx.length <= 1) return [text]
+  const words = text.split(/\s+/).filter(Boolean)
+  const out: string[] = []
+  let i = 0
+  for (let b = 0; b < boxWidthsPx.length; b++) {
+    if (b === boxWidthsPx.length - 1) {
+      out.push(words.slice(i).join(' '))
+      break
     }
+    const room = Math.max(1, boxWidthsPx[b] - PAD)
+    let line = ''
+    const boxesAfter = boxWidthsPx.length - 1 - b
+    while (i < words.length) {
+      // Leave at least one word for each later box, so no line is left blank.
+      if (line && words.length - i <= boxesAfter) break
+      const next = line ? `${line} ${words[i]}` : words[i]
+      if (line && measureWidth(next, fontSizePx, fontFamily) > room) break
+      line = next
+      i++
+      if (measureWidth(line, fontSizePx, fontFamily) > room) break
+    }
+    out.push(line)
   }
-  return { fontSize: best, width: fitWidth, fontFamily }
+  return out
 }

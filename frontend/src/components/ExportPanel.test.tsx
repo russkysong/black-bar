@@ -16,12 +16,6 @@ vi.mock('../state/store', async (importOriginal) => {
   }
 })
 
-vi.mock('./viewer/PreviewPdf', () => ({
-  PreviewPdf: ({ url, zoom }: { url: string; zoom?: number }) => (
-    <div className="preview-frame preview-pages" title="Redacted preview" data-zoom={zoom}>{url}</div>
-  ),
-}))
-
 afterEach(() => { vi.restoreAllMocks(); useStore.setState(useStore.getInitialState(), true) })
 
 it('offers a receipt while keeping original-bearing downloads behind acknowledgement', () => {
@@ -62,18 +56,19 @@ it('tells office exports to prefer the PDF over the censored office file', () =>
   expect(html.toLowerCase()).toContain('censored office')
 })
 
-it('tells the reviewer to look for content that detection may have missed', () => {
-  const html = renderToStaticMarkup(<ExportPanel />)
-  expect(html).toContain('content that detection may have missed')
-  expect(html).not.toContain('content detection may have missed')
+it('carries no verify-the-output warning (no-disclaimer rule)', () => {
+  const html = renderToStaticMarkup(<ExportPanel />).toLowerCase()
+  expect(html).toContain('export checks accepted redactions.')
+  expect(html).not.toContain('may have missed')
+  expect(html).not.toContain('review the whole document')
 })
 
-it('renders the burned preview as pages, not a native PDF iframe', () => {
-  useStore.setState({ previewUrl: '/preview.pdf' })
+it('is an export pane without a redacted-preview section', () => {
   const html = renderToStaticMarkup(<ExportPanel />)
+  expect(html).toContain('Export')
+  expect(html).not.toContain('Redacted preview')
+  expect(html).not.toContain('preview-pages')
   expect(html).not.toContain('<iframe')
-  expect(html).toContain('preview-pages')
-  expect(html).toContain('Redacted preview')
 })
 
 it('names no-detection and OCR-timeout recovery without telling the user to re-detect', () => {
@@ -136,17 +131,8 @@ it('does not describe the office review PDF as the original layout', () => {
     },
   })
   const html = renderToStaticMarkup(<ExportPanel />)
-  expect(html.toLowerCase()).toMatch(/not a page-faithful copy of the original layout/)
+  expect(html.toLowerCase()).toMatch(/highlight positions on the review pdf are approximate/)
   expect(html.toLowerCase()).not.toMatch(/layout was preserved/)
-})
-
-it('warns when the preview no longer matches current review decisions', () => {
-  useStore.setState({
-    previewUrl: '/preview.pdf',
-    previewStale: true,
-  })
-  const html = renderToStaticMarkup(<ExportPanel />)
-  expect(html).toContain('stale — re-run Preview')
 })
 
 it('surfaces unresolved OCR pages before the first Export with separate review and risk checks', () => {

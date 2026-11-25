@@ -10,6 +10,7 @@ import {
 } from '../../state/store'
 import type { DisplayProposal } from '../../state/store'
 import type { Proposal } from '../../types'
+import { IconCheck, IconChevron, IconSearch, IconTrash, IconUndo, IconWatch, IconX } from '../icons'
 
 function SearchRedact() {
   const searchAndRedact = useStore((s) => s.searchAndRedact)
@@ -49,6 +50,8 @@ function SearchRedact() {
   return (
     <div className="search-redact">
       <label htmlFor="redact-query">Find and redact</label>
+      <div className="search-field">
+      <IconSearch size={15} />
       <input
         id="redact-query"
         key={officeDrawAttempt}
@@ -60,6 +63,8 @@ function SearchRedact() {
         onChange={(e) => { setQuery(e.target.value); setResult(null) }}
         onKeyDown={(e) => e.key === 'Enter' && run()}
       />
+      </div>
+      <div className="search-row">
       <input
         type="text"
         aria-label="Replacement text (optional)"
@@ -72,7 +77,8 @@ function SearchRedact() {
       <button className="mini" onClick={run} disabled={query.trim().length < 2}>
         {replacement.trim() ? 'Replace all' : 'Redact all'}
       </button>
-      {result && <div className="search-result">{result}</div>}
+      </div>
+      {result && <div className="search-result" role="status">{result}</div>}
     </div>
   )
 }
@@ -90,7 +96,7 @@ function ReplacementEditor({ proposal }: { proposal: Proposal }) {
 
   return (
     <div className="replacement-editor" onClick={(e) => e.stopPropagation()}>
-      <span className="replacement-arrow" title="Replaced with (replace-mode export)">→</span>
+      <span className="replacement-arrow" title="Replaced with (replace-mode export)"><IconChevron size={13} /></span>
       <input
         type="text"
         aria-label="Replacement for this suggestion"
@@ -174,10 +180,10 @@ const CATEGORY_LABELS: Record<string, string> = {
 // phone); `medium` = normal review; `low` = weak (propagation / single-source
 // heuristic name); `review` = detected but not auto-redacted (date_operative).
 const SENSITIVITY_LABEL: Record<string, string> = {
-  high: 'high',
-  medium: 'medium',
-  low: 'low',
-  review: 'review',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+  review: 'Review',
 }
 
 export function ProposalList() {
@@ -255,41 +261,54 @@ export function ProposalList() {
   return (
     <aside className="sidebar">
       <SearchRedact />
-      <div className="sidebar-summary">
-        <span>{counts.pending} pending</span>
-        <span className={reviewDone ? 'ok' : undefined}>{counts.accepted} accepted</span>
-        <span className="muted">{counts.rejected} rejected</span>
-      </div>
-      <div
-        className={`review-meter${reviewDone ? ' complete' : ''}`}
-        role="progressbar"
-        aria-valuenow={completePct}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label="Review completeness"
-        title={`${completePct}% reviewed`}
-      >
-        <div className="review-meter-fill" style={{ width: `${completePct}%` }} />
-        <span className="review-meter-label">
-          {reviewDone ? 'Review complete' : `${completePct}% reviewed`}
-        </span>
-      </div>
-      <div className="sidebar-bulk">
-        <button
-          onClick={() => setStatusBulk(bulkIds, 'accepted')}
-          disabled={bulkIds.length === 0}
-          title="Accept pending proposals with medium or high sensitivity. Low-sensitivity and review-tier proposals need individual review."
+      <div className="change-summary">
+        <div className="change-summary-head">
+          <span className="change-summary-title">
+            {reviewDone ? 'All changes reviewed' : `${counts.pending} open change${counts.pending === 1 ? '' : 's'}`}
+          </span>
+          <span className="change-summary-pct">{completePct}%</span>
+        </div>
+        <div
+          className={`review-meter${reviewDone ? ' complete' : ''}`}
+          role="progressbar"
+          aria-valuenow={completePct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Review completeness"
+          title={`${completePct}% reviewed`}
         >
-          Accept {bulkIds.length} medium/high-sensitivity pending
-        </button>
-        <button
-          className="mini"
-          onClick={() => setStatusBulk(highIds, 'accepted')}
-          disabled={highIds.length === 0}
-          title="Accept only high-sensitivity proposals (checksummed IDs, email, phone)"
-        >
-          Accept {highIds.length} high-sensitivity pending
-        </button>
+          <span className="seg seg-accepted" style={{ flexGrow: counts.accepted }} />
+          <span className="seg seg-rejected" style={{ flexGrow: counts.rejected }} />
+          <span className="seg seg-pending" style={{ flexGrow: counts.pending }} />
+        </div>
+        <div className="sidebar-summary">
+          <span className="legend legend-pending"><b>{counts.pending}</b> open</span>
+          <span className="legend legend-accepted"><b>{counts.accepted}</b> accepted</span>
+          <span className="legend legend-rejected"><b>{counts.rejected}</b> rejected</span>
+        </div>
+        {(bulkIds.length > 0 || highIds.length > 0) && (
+          <div className="sidebar-bulk">
+            {bulkIds.length > 0 && (
+              <button
+                className="mini primary"
+                onClick={() => setStatusBulk(bulkIds, 'accepted')}
+                title="Accept pending proposals with medium or high sensitivity. Low-sensitivity and review-tier proposals need individual review."
+              >
+                <IconCheck size={13} />
+                Accept {bulkIds.length} medium/high
+              </button>
+            )}
+            {highIds.length > 0 && (
+              <button
+                className="mini"
+                onClick={() => setStatusBulk(highIds, 'accepted')}
+                title="Accept only high-sensitivity proposals (checksummed IDs, email, phone)"
+              >
+                Accept {highIds.length} high only
+              </button>
+            )}
+          </div>
+        )}
       </div>
       <div className="sidebar-groups">
         {[...groups.entries()].map(([category, items]) => (
@@ -413,7 +432,7 @@ function CategoryGroup({
             }}
             title="Accept pending medium/high-sensitivity proposals in this group"
           >
-            accept {pending.length} occurrence{pending.length === 1 ? '' : 's'}
+            Accept {pending.length}
           </button>
         )}
       </summary>
@@ -439,16 +458,18 @@ function CategoryGroup({
               }
             }}
           >
+            <span className="change-bar" aria-hidden="true" />
+            <div className="proposal-body">
             <div className="proposal-text" title={label}>{label}</div>
             <div className="proposal-meta">
               <span>p.{item.pageNumbers.join(', ')}</span>
-              {p.span && <span className="sources">{p.span.sources.join('+')}</span>}
+              {p.span && <span className="sources">{p.span.sources.join(' + ')}</span>}
               {p.span && p.span.confidence < 0.98 && (
                 <span
                   className={p.span.confidence < 0.8 ? 'confidence weak' : 'confidence'}
                   title="Detector confidence for this span"
                 >
-                  Confidence {Math.round(p.span.confidence * 100)}%
+                  {Math.round(p.span.confidence * 100)}%
                 </span>
               )}
               {p.span?.sensitivity && p.span.sensitivity !== 'medium' && (
@@ -460,40 +481,49 @@ function CategoryGroup({
                       : `Sensitivity: ${p.span.sensitivity}`
                   }
                 >
-                  Sensitivity: {SENSITIVITY_LABEL[p.span.sensitivity] ?? p.span.sensitivity}
+                  {SENSITIVITY_LABEL[p.span.sensitivity] ?? p.span.sensitivity}
                 </span>
               )}
             </div>
             {exportMode === 'replace' && p.status === 'accepted' && p.span && (
               <ReplacementEditor proposal={p} />
             )}
+            </div>
             <div className="proposal-actions" onClick={(e) => e.stopPropagation()}>
               {p.status !== 'accepted' && (
                 <button
-                  className="accept"
+                  className="icon-btn accept"
                   aria-label={`Accept ${label}`}
+                  title="Accept (a)"
                   onClick={() => onStatus(p.id, 'accepted')}
                 >
-                  ✓
+                  <IconCheck />
                 </button>
               )}
               {p.status !== 'rejected' && p.span && (
                 <button
-                  className="reject"
+                  className="icon-btn reject"
                   aria-label={`Reject ${label}`}
+                  title="Reject (r)"
                   onClick={() => onStatus(p.id, 'rejected')}
                 >
-                  ✗
+                  <IconX />
+                </button>
+              )}
+              {p.status !== 'proposed' && p.span && (
+                <button className="icon-btn undo" onClick={() => onStatus(p.id, 'proposed')} title="Reset to open" aria-label={`Reset ${label}`}>
+                  <IconUndo />
                 </button>
               )}
               {p.span && (
-                <button className="watch" onClick={() => onWatch(p.span!.text)} title="Add to watchlist" aria-label={`Watchlist ${label}`}>＋</button>
+                <button className="icon-btn watch" onClick={() => onWatch(p.span!.text)} title="Add to watchlist" aria-label={`Watchlist ${label}`}>
+                  <IconWatch />
+                </button>
               )}
               {!p.span && (
-                <button className="reject" onClick={() => onDelete(p.id)} title="Delete manual box" aria-label="Delete manual box">🗑</button>
-              )}
-              {p.status !== 'proposed' && p.span && (
-                <button className="undo" onClick={() => onStatus(p.id, 'proposed')} title="Reset to pending" aria-label={`Reset ${label}`}>↺</button>
+                <button className="icon-btn reject" onClick={() => onDelete(p.id)} title="Delete manual box" aria-label="Delete manual box">
+                  <IconTrash />
+                </button>
               )}
             </div>
           </li>

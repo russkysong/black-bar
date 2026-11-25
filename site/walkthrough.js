@@ -18,7 +18,23 @@
     address: { text: "100 Market Street, San Francisco, CA 94105", label: "Address", alias: "240 Harbor Avenue, Seattle, WA 98101" },
     account: { text: "4839207615", label: "Account", alias: "7205186349" },
     taxId: { text: "94-3817260", label: "Tax ID", alias: "87-2046193" },
-    id: { text: "DEAL-2025-0312", label: "ID", alias: "DEAL-2026-0624" }
+    id: { text: "DEAL-2025-0312", label: "ID", alias: "DEAL-2026-0624" },
+    // Korean–English NDA sample (fixed copy; nothing is uploaded).
+    minji: { text: "Kim Min-ji", label: "Person", alias: "Park Seo-yeon" },
+    hanul: { text: "Hanul Bio Co., Ltd.", label: "Organization", alias: "Sora Labs Inc." },
+    orion: { text: "Orion Review LLP", label: "Organization", alias: "Maple Counsel LLP" },
+    krEmail: { text: "minji.kim@hanul.example", label: "Email", alias: "seoyeon.park@sora.example" },
+    krPhone: { text: "02-555-0199", label: "Phone", alias: "02-555-0140" },
+    krAmount: { text: "₩185,000,000", label: "Amount", alias: "₩42,000,000" },
+    krDate: { text: "2025년 11월 3일", label: "Date", alias: "2026년 6월 18일" },
+    krAddress: { text: "서울특별시 강남구 테헤란로 152", label: "Address", alias: "서울특별시 중구 세종대로 110" },
+    bizNo: { text: "220-88-12345", label: "Tax ID", alias: "110-81-98765" },
+    matter: { text: "NDA-KR-2025-1103", label: "ID", alias: "NDA-KR-2026-0618" },
+    // Scanned-page mock: OCR-style lines still stay in the browser.
+    scanName: { text: "Elena Vargas", label: "Person", alias: "Nora Ellison" },
+    scanOrg: { text: "Harbor Freight Advisors", label: "Organization", alias: "Bayline Advisors" },
+    scanEmail: { text: "e.vargas@harbor.example", label: "Email", alias: "n.ellison@bayline.example" },
+    scanId: { text: "SCAN-4419-B", label: "ID", alias: "SCAN-8820-C" }
   };
   var samples = [
     { title: "1. Parties and scope", parts: ["On ", fields.signed, ", ", fields.acme,
@@ -34,7 +50,15 @@
       ". Each party will notify the other promptly if its contact details change. Changes to the delivery schedule must be confirmed in writing."] },
     { title: "4. Confidentiality and records", parts: [fields.acme, " and ", fields.greenfield,
       " will limit access to contract files to staff working on this engagement. Confidential records include client names, negotiated prices, bank details, and the taxpayer number ", fields.taxId,
-      ". On termination, Consultant will return the working files and delete remaining copies, except records it must retain by law. The confidentiality obligations continue after the engagement ends."] }
+      ". On termination, Consultant will return the working files and delete remaining copies, except records it must retain by law. The confidentiality obligations continue after the engagement ends."] },
+    { title: "5. Korean–English NDA excerpt", parts: ["Mutual NDA dated ", fields.krDate, " between ", fields.hanul,
+      " (공시의무자) and ", fields.orion, ". Disclosing party contact: ", fields.minji, " · ", fields.krEmail, " · ", fields.krPhone,
+      ". Notices: ", fields.krAddress, ". Business registration ", fields.bizNo, ". Matter ", fields.matter,
+      ". Consideration for the diligence package is capped at ", fields.krAmount,
+      ". 비밀정보는 상대방의 사전 서면 동의 없이 제3자에게 제공되지 아니한다."] },
+    { title: "6. Scanned page mock (OCR lines)", parts: ["[Page image · OCR] Received from ", fields.scanOrg,
+      " / Contact ", fields.scanName, " / ", fields.scanEmail, " / File ", fields.scanId,
+      " / Handwritten note: call before sharing the unredacted PDF with any cloud tool."] }
   ];
   Object.keys(fields).forEach(function (key) { fields[key].key = key; });
   var selected = new Set(Object.keys(fields));
@@ -65,13 +89,23 @@
       '<div class="surface" data-output="' + index + '"></div></div></div></details>';
   }
 
+  var onWalkthroughPage = /\/walkthrough\/?$/.test(location.pathname);
+  var installHref = onWalkthroughPage ? "../#start" : "#start";
+  var handlingHref = onWalkthroughPage ? "../how-documents-are-handled/" : "how-documents-are-handled/";
+
   walkthrough.innerHTML = '<div class="controls"><span class="seg-label">Style</span>' +
     '<div class="seg" role="group" aria-label="Redaction style">' +
     Object.keys(modeNames).map(function (style) {
       return '<button type="button" data-mode="' + style + '" aria-pressed="' + (style === mode) + '">' + modeNames[style] + '</button>';
     }).join("") + '</div><p class="count" role="status"></p></div>' +
-    '<p class="choice-hint">Click highlighted details to hide or reveal them. Repeated details change together.</p>' +
-    '<div class="comparisons">' + samples.map(pair).join("") + '</div>';
+    '<p class="choice-hint">Click highlighted details to hide or reveal them. Repeated details change together. This page never uploads a file.</p>' +
+    '<div class="comparisons">' + samples.map(pair).join("") + '</div>' +
+    '<div class="try-install">' +
+    '<p><strong>Ready for your own documents?</strong> This walkthrough is a fixed sample in your browser. Install Black-Bar on your computer to redact real files — nothing leaves the machine except the redacted export you choose.</p>' +
+    '<div class="actions">' +
+    '<a class="button" href="' + installHref + '">Install Black-Bar</a>' +
+    '<a class="text-action" href="' + handlingHref + '">How documents are handled</a>' +
+    '</div></div>';
 
   function render() {
     walkthrough.querySelectorAll("[data-output]").forEach(function (output) {

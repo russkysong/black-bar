@@ -93,6 +93,24 @@ def test_explicit_converter_wins_and_macos_prefers_stable_application(monkeypatc
     assert convert._resolve_soffice_bin("soffice", platform="linux", app_exists=True) == "soffice"
 
 
+def test_windows_uses_program_files_soffice_when_present():
+    fake = Path(r"C:\Program Files\LibreOffice\program\soffice.exe")
+    assert (
+        convert._resolve_soffice_bin(
+            "soffice", platform="win32", windows_bin=fake, windows_exists=True
+        )
+        == str(fake)
+    )
+    assert (
+        convert._resolve_soffice_bin(
+            "soffice", platform="win32", windows_bin=fake, windows_exists=False
+        )
+        == "soffice"
+    )
+    chosen = r"D:\LibreOffice\program\soffice.exe"
+    assert convert._resolve_soffice_bin(chosen, platform="win32", windows_exists=True) == chosen
+
+
 def test_session_store_validates_korean_office_proof(tmp_path, monkeypatch):
     from docx import Document
     from redactor.session.store import SessionStore

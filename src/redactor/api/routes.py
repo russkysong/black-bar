@@ -32,6 +32,7 @@ from redactor.api.schemas import (
     ProposalPatch,
     RedactTextRequest,
     SearchResponse,
+    StyleLabelsResponse,
     Watchlist,
 )
 from redactor.config import get_settings
@@ -46,6 +47,22 @@ _UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 def _store(request: Request) -> SessionStore:
     return request.app.state.store
+
+
+def _apply_twocolumn_consistency(
+    store: SessionStore, doc_id: str, proposals: list[Proposal]
+) -> list[Proposal]:
+    """Keep DualDraft EN/KO surfaces and short opposite-line partners aligned."""
+    from redactor.office.registry import OFFICE_KINDS
+    from redactor.pdf.document import PdfDocument
+    from redactor.pdf.twocolumn import pair_twocolumn_proposals, sync_same_text_status
+
+    state = store.load(doc_id)
+    if state.meta.kind in OFFICE_KINDS:
+        return sync_same_text_status(proposals)
+    with PdfDocument(store.original_pdf(doc_id), ocr=True) as pdoc:
+        proposals = pair_twocolumn_proposals(pdoc, proposals)
+        return sync_same_text_status(proposals)
 
 
 def _state_or_404(store: SessionStore, doc_id: str):
@@ -267,6 +284,7 @@ def bulk_patch_proposals(
             state.proposals[idx] = state.proposals[idx].model_copy(
                 update={"status": body.status}
             )
+        state.proposals = _apply_twocolumn_consistency(store, doc_id, state.proposals)
         store.save(doc_id, state)
         proposals = list(state.proposals)
     return ProposalList(proposals=proposals)
@@ -295,6 +313,9 @@ def patch_proposal(
             update["replacement"] = patch.replacement.strip() or None
         updated = proposal.model_copy(update=update)
         state.proposals[state.proposals.index(proposal)] = updated
+        if patch.status is not None:
+            state.proposals = _apply_twocolumn_consistency(store, doc_id, state.proposals)
+            updated = next(p for p in state.proposals if p.id == proposal_id)
         store.save(doc_id, state)
     return updated
 
@@ -337,6 +358,36 @@ def add_manual_box(request: Request, doc_id: str, box: BoxCreate) -> Proposal:
 
 
 # --- preview & export ----------------------------------------------------------
+
+
+@router.get("/documents/{doc_id}/style-labels", response_model=StyleLabelsResponse)
+def style_labels(request: Request, doc_id: str, mode: str = "box") -> StyleLabelsResponse:
+    """Proposal-id → display text for the main-viewer overlay (alias / pseudonym).
+
+    Same maps export/preview use. Does not burn a PDF — review UI only.
+    """
+    store = _store(request)
+    state = _state_or_404(store, doc_id)
+    if mode not in {"box", "label", "replace"}:
+        raise HTTPException(400, "mode must be box, label, or replace")
+    if mode == "box":
+        return StyleLabelsResponse(mode=mode, labels={})
+    from redactor.service import build_alias_map, build_replacement_map, get_vault
+
+    labels: dict[str, str] = {}
+    if mode == "label":
+        alias_map = build_alias_map(state)
+        for p in state.proposals:
+            if p.status is not ProposalStatus.ACCEPTED or p.span is None:
+                continue
+            text = alias_map.get(p.span.text)
+            if text:
+                labels[p.id] = text
+    else:
+        for pid, text in build_replacement_map(state, get_vault()).items():
+            if text:
+                labels[pid] = text
+    return StyleLabelsResponse(mode=mode, labels=labels)
 
 
 @router.post("/documents/{doc_id}/preview")

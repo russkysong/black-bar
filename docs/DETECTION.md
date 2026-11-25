@@ -9,7 +9,7 @@ Black-Bar finds candidate sensitive spans and turns them into **proposals** for 
 | **Standard** (default) | Upload auto-scan, Detect / Re-detect | `deterministic` | Regex patterns, contract structure, spaCy NER (+ multilingual NER if installed) |
 | **Thorough** (opt-in) | **Find more** in the UI, CLI `--thorough`, API `level: "thorough"` | `enhanced` | Standard + GLiNER only if `REDACTOR_GLINER_ENABLED=true` and installed; Presidio only if `REDACTOR_PRESIDIO_ENABLED=true` |
 
-**Default is Standard.** Installing GLiNER or Presidio does not change the default. Thorough is never silent.
+**Default is Standard.** Installing GLiNER or Presidio does not change the default. Thorough is never silent. Experimental GLiNER profiles stay local-only; public online hosting of detection models is blocked until qualification gates pass and product law explicitly allows it.
 
 Measured on the labeled in-repo corpus, Standard is high precision (~0.99 recall / ~0.99 precision). Thorough can add candidates but tends to lower precision (person false positives, category confusions). Review Thorough results carefully.
 

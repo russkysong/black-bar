@@ -5,6 +5,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { api } from '../../api/client'
 import { indexProposalsByPage, useStore } from '../../state/store'
 import { PageView } from './PageView'
+import { IconFit, IconMinus, IconPlus } from '../icons'
 
 const EMPTY_PAGE_PROPOSALS: import('../../types').Proposal[] = []
 
@@ -17,6 +18,8 @@ export function PdfViewer() {
   const meta = useStore((s) => s.meta)
   const scrollTarget = useStore((s) => s.scrollTarget)
   const proposals = useStore((s) => s.proposals)
+  const exportMode = useStore((s) => s.exportMode)
+  const setExportMode = useStore((s) => s.setExportMode)
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const [zoom, setZoom] = useState(1.0)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -86,16 +89,44 @@ export function PdfViewer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollTarget, meta, scale])
 
+  const viewerTitle =
+    exportMode === 'label'
+      ? 'Document · alias labels'
+      : exportMode === 'replace'
+        ? 'Document · pseudonyms'
+        : 'Original document'
+
   if (!meta) return null
 
   return (
     <div className="viewer-pane">
       <div className="viewer-toolbar">
-        <h2>Original document</h2>
-        <button onClick={() => setZoom((z) => Math.max(0.4, z - 0.15))} title="Zoom out" aria-label="Zoom out original document">−</button>
-        <span className="zoom-label">{Math.round(zoom * 100)}%</span>
-        <button onClick={() => setZoom((z) => Math.min(3, z + 0.15))} title="Zoom in" aria-label="Zoom in original document">+</button>
-        <button onClick={() => setZoom(1)} title="Fit width">Fit</button>
+        <h2>{viewerTitle}</h2>
+        <div className="segmented" role="radiogroup" aria-label="Redaction style on this page">
+          {(
+            [
+              { value: 'box' as const, label: 'Black box' },
+              { value: 'label' as const, label: 'Alias labels' },
+              { value: 'replace' as const, label: 'Pseudonyms' },
+            ]
+          ).map((m) => (
+            <label key={m.value} className="segment" title={m.label}>
+              <input
+                type="radio"
+                name="viewer-export-mode"
+                checked={exportMode === m.value}
+                onChange={() => setExportMode(m.value)}
+              />
+              <span>{m.label}</span>
+            </label>
+          ))}
+        </div>
+        <div className="zoom-group" role="group" aria-label="Zoom">
+          <button className="icon-btn" onClick={() => setZoom((z) => Math.max(0.4, z - 0.15))} title="Zoom out" aria-label="Zoom out original document"><IconMinus /></button>
+          <span className="zoom-label">{Math.round(zoom * 100)}%</span>
+          <button className="icon-btn" onClick={() => setZoom((z) => Math.min(3, z + 0.15))} title="Zoom in" aria-label="Zoom in original document"><IconPlus /></button>
+          <button className="icon-btn" onClick={() => setZoom(1)} title="Fit width" aria-label="Fit width"><IconFit /></button>
+        </div>
       </div>
       <div className="viewer-scroll" ref={containerRef}>
         {meta.page_sizes.map(([w, h], pageNo) => (
@@ -106,6 +137,7 @@ export function PdfViewer() {
             widthPx={w * scale}
             heightPx={h * scale}
             scale={scale}
+            pageHeightPt={h}
             pageProposals={proposalsByPage.get(pageNo) ?? EMPTY_PAGE_PROPOSALS}
           />
         ))}

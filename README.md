@@ -5,8 +5,12 @@ cloud AI tools for translation, summarization, or analysis. Document processing,
 detection, OCR, and export verification run on your machine.
 
 [Website](https://blackbar.pages.dev/) ·
-[Browser walkthrough](https://blackbar.pages.dev/walkthrough/) ·
+[Try online (fixed sample)](https://blackbar.pages.dev/walkthrough/) ·
 [Local setup](docs/LOCALHOST.md)
+
+The public site lets visitors try redaction styles on fixed sample text in the
+browser (nothing is uploaded). Install and run locally to redact your own
+documents.
 
 **v0.2 alpha.** Run the review app in your browser at `127.0.0.1`, or use the
 headless CLI for unattended jobs. The signed macOS app is deferred.
@@ -69,9 +73,27 @@ python3 -m venv .venv
 .venv/bin/redactor serve
 ```
 
-Open `http://127.0.0.1:8000`. The Korean spaCy model enables Korean name and
+Those commands are for macOS and Linux. On Windows (PowerShell):
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m spacy download en_core_web_md
+.\.venv\Scripts\python.exe -m spacy download ko_core_news_sm
+cd frontend; npm ci; npm run build; cd ..
+.\.venv\Scripts\redactor.exe doctor
+.\.venv\Scripts\redactor.exe serve
+```
+
+Open `http://127.0.0.1:8000` on either system. The Korean spaCy model enables Korean name and
 organization detection. For a first run, try the synthetic
 [example NDA](tests/corpus/pdf/nda_two_party.pdf).
+
+Optional OCR and Office conversion:
+
+- Linux: `sudo apt-get install tesseract-ocr libreoffice` (`soffice` on `PATH`).
+- macOS: `brew install tesseract`, and LibreOffice in `/Applications`.
+- Windows: install Tesseract and LibreOffice (`winget install UB-Mannheim.TesseractOCR` and `winget install TheDocumentFoundation.LibreOffice`, or the LibreOffice installer). If `soffice` is not on `PATH`, Black-Bar uses `C:\Program Files\LibreOffice\program\soffice.exe`.
 
 - **Scans and images.** Tesseract is the default local OCR engine. Install
   the relevant language data, such as `kor` for Korean. PaddleOCR is an

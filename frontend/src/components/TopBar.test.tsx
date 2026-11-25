@@ -31,7 +31,7 @@ it('does not use a blanket green Local · ready label', () => {
   expect(env.label).not.toContain('Local · ready')
 })
 
-it('demotes Re-detect from primary after results exist and promotes Preview', () => {
+it('demotes Re-detect from primary after results exist (style lives on the viewer)', () => {
   useStore.setState({
     meta: {
       id: 'abc',
@@ -60,19 +60,12 @@ it('demotes Re-detect from primary after results exist and promotes Preview', ()
       },
       replacement: null,
     }],
-    previewStale: true,
-    previewUrl: null,
   })
   const html = renderToStaticMarkup(<TopBar />)
   expect(html).toContain('Local only')
   expect(html).toContain('Re-detect')
-  expect(html).toContain('Preview')
-  // Re-detect should not carry primary class; Preview should.
-  expect(html).toMatch(/Re-detect<\/button>/)
+  expect(html).not.toContain('Preview')
   const redetectIdx = html.indexOf('>Re-detect<')
-  const previewIdx = html.indexOf('>Preview')
   const beforeRe = html.slice(Math.max(0, redetectIdx - 80), redetectIdx)
-  const beforePrev = html.slice(Math.max(0, previewIdx - 120), previewIdx)
   expect(beforeRe).not.toContain('primary')
-  expect(beforePrev).toContain('primary')
 })

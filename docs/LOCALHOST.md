@@ -19,6 +19,8 @@ Documents never leave this machine. The public site has a browser walkthrough; u
 
 ## Setup (once)
 
+macOS and Linux:
+
 ```bash
 git clone https://codeberg.org/russkysong/black-bar.git
 cd black-bar   # or blackbar — match your clone directory name
@@ -29,21 +31,38 @@ cd frontend && npm install && npm run build && cd ..
 .venv/bin/redactor doctor
 ```
 
+Windows (PowerShell). The console script is `redactor.exe` under `Scripts`:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m spacy download en_core_web_md
+cd frontend; npm install; npm run build; cd ..
+.\.venv\Scripts\redactor.exe doctor
+```
+
 Optional:
 
 ```bash
 .venv/bin/python -m spacy download xx_ent_wiki_sm
 .venv/bin/pip install presidio-analyzer gliner
-brew install tesseract   # macOS
 .venv/bin/pip install -e '.[ocr-paddle]'   # optional PaddleOCR backend (CPU ONNX)
 # Then: REDACTOR_OCR_BACKEND=paddle REDACTOR_OCR_LANG=eng
 ```
 
+On Windows, run those three `pip` / `spacy` lines with `.\.venv\Scripts\python.exe -m` instead of `.venv/bin/`.
+
+Tesseract and LibreOffice, when you need OCR or legacy Office import:
+
+- Linux: `sudo apt-get install tesseract-ocr libreoffice`
+- macOS: `brew install tesseract`, and LibreOffice in `/Applications`
+- Windows: `winget install UB-Mannheim.TesseractOCR` and `winget install TheDocumentFoundation.LibreOffice` (or the LibreOffice installer). If `soffice` is not on `PATH`, Black-Bar uses `C:\Program Files\LibreOffice\program\soffice.exe`.
+
 ## Run
 
-```bash
-.venv/bin/redactor serve
-```
+macOS and Linux: `.venv/bin/redactor serve`
+
+Windows: `.\.venv\Scripts\redactor.exe serve`
 
 Open `http://127.0.0.1:8000`.
 

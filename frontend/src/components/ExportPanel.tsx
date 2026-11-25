@@ -1,16 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { reviewCounts, useStore } from '../state/store'
 import { scannedExportNextStep } from '../lib/ocrSkip'
 import { exportReadinessLines } from '../lib/exportReadiness'
-import { PreviewPdf } from './viewer/PreviewPdf'
-
-const OFFICE_NAME: Record<string, string> = {
-  docx: 'Word',
-  pptx: 'PowerPoint',
-  xlsx: 'Excel',
-  html: 'HTML',
-  md: 'Markdown',
-}
+import { IconAlert, IconCheck, IconDownload, IconLock } from './icons'
 
 const MODE_LABEL: Record<string, string> = {
   box: 'Black box',
@@ -19,13 +11,10 @@ const MODE_LABEL: Record<string, string> = {
 }
 
 /**
- * Right-hand pane: server-rendered redacted preview (ground truth of what
- * PyMuPDF burns — not a client-side simulation) + the export flow with its
- * refusal handling.
+ * Right-hand pane: export readiness, refusal handling, and downloads.
+ * Redaction style is chosen on the main document viewer (live overlay).
  */
 export function ExportPanel() {
-  const previewUrl = useStore((s) => s.previewUrl)
-  const previewStale = useStore((s) => s.previewStale)
   const meta = useStore((s) => s.meta)
   const proposals = useStore((s) => s.proposals)
   const exportInfo = useStore((s) => s.exportInfo)
@@ -37,17 +26,13 @@ export function ExportPanel() {
   const doExport = useStore((s) => s.doExport)
   const clearError = useStore((s) => s.clearError)
   const exportMode = useStore((s) => s.exportMode)
-  const setExportMode = useStore((s) => s.setExportMode)
 
   const counts = reviewCounts(proposals)
   const [allowIncomplete, setAllowIncomplete] = useState(false)
   const [pagesReviewed, setPagesReviewed] = useState(false)
   const [residualRisk, setResidualRisk] = useState(false)
   const [techOpen, setTechOpen] = useState(false)
-  const [previewExpanded, setPreviewExpanded] = useState(false)
-  const [previewZoom, setPreviewZoom] = useState(1)
   const refusalRef = useRef<HTMLDivElement>(null)
-  const paneRef = useRef<HTMLElement>(null)
 
   const scannedPages = meta?.scanned_pages ?? []
   const unscanned = scannedPages.filter((s) => !s.ocr_used)
@@ -55,7 +40,6 @@ export function ExportPanel() {
   const hasUnresolvedScan = unscanned.length > 0
 
   const incompleteBlocked = counts.pending > 0 && !allowIncomplete
-  // Scan risk acknowledgement is required separately; do not fold into canExport.
   const canExport =
     counts.accepted > 0 && !busy && !pendingChanges && !detecting && !incompleteBlocked
 
@@ -69,26 +53,6 @@ export function ExportPanel() {
     verified: Boolean(exportInfo),
   })
 
-  const MODES = [
-    {
-      value: 'box' as const,
-      label: 'Black box',
-      title: 'Classic visual redaction: content removed, black boxes burned in',
-    },
-    {
-      value: 'label' as const,
-      label: 'Alias labels',
-      title:
-        'Black boxes carry stable labels like "Person 1"; the PDF carries labels; the sensitive manifest contains originals and must stay private',
-    },
-    {
-      value: 'replace' as const,
-      label: 'Pseudonyms',
-      title:
-        'Originals are physically replaced with stable realistic fakes as real extractable text (subtle marker shows substitution). The same original gets the same fake in every document on this machine. A sensitive legend.json maps fakes back to originals.',
-    },
-  ]
-
   const refusalUserMessage = useMemo(() => {
     if (!exportRefusal) return null
     switch (exportRefusal.code) {
@@ -97,7 +61,7 @@ export function ExportPanel() {
       case 'scanned_pages':
         return 'Export blocked: some pages look scanned and were not OCR’d, so text there may not be redacted.'
       case 'review_incomplete':
-        return 'Export blocked: some proposals are still unreviewed.'
+        return 'Export blocked: some changes are still open.'
       case 'replacement_collision':
         return 'Export blocked: a replacement would re-introduce accepted original text.'
       case 'no_redactions':
@@ -111,11 +75,11 @@ export function ExportPanel() {
     if (!exportRefusal) return null
     switch (exportRefusal.code) {
       case 'verification_failed':
-        return 'Adjust or re-draw boxes on the listed text, re-run Preview, then export again.'
+        return 'Adjust or re-draw boxes on the listed text, then export again.'
       case 'scanned_pages':
         return scannedExportNextStep(unscanned.map((s) => s.ocr_skip_reason))
       case 'review_incomplete':
-        return 'Accept or reject remaining proposals, or allow incomplete review below.'
+        return 'Accept or reject the open changes, or allow export with open changes below.'
       case 'replacement_collision':
         return 'Change the conflicting replacement text, then export again.'
       default:
@@ -127,147 +91,72 @@ export function ExportPanel() {
     if (exportRefusal) refusalRef.current?.focus()
   }, [exportRefusal])
 
-  useEffect(() => {
-    if (!previewUrl) return
-    paneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }, [previewUrl])
-
   const unscannedKey = unscanned.map((s) => s.page).join(',')
   useEffect(() => {
     setPagesReviewed(false)
     setResidualRisk(false)
   }, [meta?.id, unscannedKey])
 
-  useEffect(() => {
-    if (!previewExpanded) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPreviewExpanded(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [previewExpanded])
-
   const pageList = unscanned.map((s) => s.page + 1).join(', ')
   const scanAckReady = pagesReviewed && residualRisk
   const exportWithScanRisk = () => doExport(true, !allowIncomplete)
 
-  const previewToolbar = previewUrl ? (
-    <div className="preview-toolbar">
-      <button
-        type="button"
-        className="mini"
-        onClick={() => setPreviewZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
-        title="Zoom out"
-      >
-        −
-      </button>
-      <span className="zoom-label">{Math.round(previewZoom * 100)}%</span>
-      <button
-        type="button"
-        className="mini"
-        onClick={() => setPreviewZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))}
-        title="Zoom in"
-      >
-        +
-      </button>
-      <button type="button" className="mini" onClick={() => setPreviewZoom(1)} title="Reset zoom">
-        Fit
-      </button>
-      <button
-        type="button"
-        className="mini"
-        onClick={() => setPreviewExpanded((v) => !v)}
-        aria-pressed={previewExpanded}
-        title={previewExpanded ? 'Exit expanded preview' : 'Expand authoritative preview'}
-      >
-        {previewExpanded ? 'Exit expand' : 'Expand'}
-      </button>
-    </div>
-  ) : null
-
   const officeHint = meta && meta.kind !== 'pdf' ? (
     <p className="hint export-hint">
-      {OFFICE_NAME[meta.kind]} document: the review PDF and shareable proof
-      are not a page-faithful copy of the original layout. Highlight
-      positions are approximate; edits in the .{meta.kind} file are exact.
-      Prefer the PDF for sharing. Text inside embedded images is OCR&apos;d
-      and box-redacted (pixels destroyed), whatever the chosen style.
+      Office document: highlight positions on the review PDF are approximate;
+      edits in the .{meta.kind} file are exact. Prefer the PDF proof for sharing.
     </p>
   ) : null
 
-  const previewBody = previewUrl ? (
-    <PreviewPdf url={previewUrl} zoom={previewZoom} />
-  ) : (
-    <div className="preview-placeholder">
-      <p>Accept proposals, then click <strong>Preview</strong> to see the actual
-      redacted output rendered by the server.</p>
-    </div>
-  )
-
   return (
-    <section className={`export-pane${previewExpanded ? ' preview-expanded' : ''}`} ref={paneRef}>
+    <section className="export-pane export-pane-compact">
       <div className="export-header">
-        <h2>Redacted preview</h2>
-        {previewUrl && previewStale && <span className="badge warn">stale — re-run Preview</span>}
-        {previewToolbar}
+        <h2>Export</h2>
+        <span className="export-sub">Verified on export</span>
       </div>
       {officeHint}
-      {!previewExpanded && previewBody}
-
-      {previewExpanded && (
-        <div className="preview-expand-backdrop" role="dialog" aria-modal="true" aria-label="Expanded redacted preview">
-          <div className="preview-expand-shell">
-            <div className="export-header">
-              <h2>Redacted preview</h2>
-              {previewUrl && previewStale && <span className="badge warn">stale — re-run Preview</span>}
-              {previewToolbar}
-            </div>
-            {previewBody}
-          </div>
-        </div>
-      )}
 
       <div className="export-footer">
-        <div className="mode-select" role="radiogroup" aria-label="Redaction style">
-          {MODES.map((m) => (
-            <label key={m.value} className="alias-toggle" title={m.title}>
-              <input
-                type="radio"
-                name="export-mode"
-                checked={exportMode === m.value}
-                onChange={() => setExportMode(m.value)}
-              />
-              {m.label}
-            </label>
-          ))}
-        </div>
         {exportMode === 'replace' && (
           <p className="hint export-hint">
-            Same original → same fake, in every document on this machine. The
-            legend file maps fakes back to originals — <strong>never share it
-            with the redacted file</strong>.
+            Pseudonyms: same original → same fake on this machine. The legend
+            maps fakes back to originals — <strong>never share it with the
+            redacted file</strong>. Style is set on the document viewer.
           </p>
         )}
 
         <div className="export-readiness" aria-label="Export readiness">
+          <ul className="checklist">
+            <CheckItem done={detection?.status === 'done'}>
+              {detection?.status === 'done'
+                ? `Detection complete · ${proposals.length} finding${proposals.length === 1 ? '' : 's'}`
+                : detecting ? 'Detection running…' : 'Detection not run yet'}
+            </CheckItem>
+            <CheckItem done={counts.accepted > 0}>
+              {counts.accepted} redaction{counts.accepted === 1 ? '' : 's'} accepted
+            </CheckItem>
+            <CheckItem done={counts.pending === 0} warn={counts.pending > 0}>
+              {counts.pending === 0
+                ? `All findings decided · ${counts.rejected} rejected`
+                : `${counts.pending} open change${counts.pending === 1 ? '' : 's'} to review`}
+            </CheckItem>
+            <CheckItem done={unscanned.length === 0} warn={unscanned.length > 0}>
+              {unscanned.length > 0
+                ? `${unscanned.length} unscanned image page${unscanned.length === 1 ? '' : 's'}`
+                : ocrPages.length > 0
+                  ? `OCR read ${ocrPages.length} page${ocrPages.length === 1 ? '' : 's'}`
+                  : 'No image-only pages'}
+            </CheckItem>
+          </ul>
           <div className="readiness-row">
-            <span>{counts.pending} pending</span>
-            <span className="ok">{counts.accepted} accepted</span>
-            <span className="muted">{counts.rejected} rejected</span>
-          </div>
-          <div className="readiness-row muted">
-            Style: {MODE_LABEL[exportMode] ?? exportMode}
-            {ocrPages.length > 0 && <> · OCR on {ocrPages.length} page{ocrPages.length === 1 ? '' : 's'}</>}
-            {unscanned.length > 0 && (
-              <> · {unscanned.length} unscanned image page{unscanned.length === 1 ? '' : 's'}</>
-            )}
+            Style: <strong>{MODE_LABEL[exportMode] ?? exportMode}</strong>
           </div>
           <p className="readiness-promise">
-            Export checks accepted redactions. Review the whole document for sensitive content that detection may have missed.
+            Export checks accepted redactions.
           </p>
-          {readinessLines.length > 0 && (
+          {readinessLines.some((line) => !line.includes('still unreviewed')) && (
             <ul className="readiness-states">
-              {readinessLines.map((line) => (
+              {readinessLines.filter((line) => !line.includes('still unreviewed')).map((line) => (
                 <li key={line}>{line}</li>
               ))}
             </ul>
@@ -279,7 +168,7 @@ export function ExportPanel() {
                 checked={allowIncomplete}
                 onChange={(e) => setAllowIncomplete(e.target.checked)}
               />
-              Export with {counts.pending} unreviewed proposal{counts.pending === 1 ? '' : 's'}
+              Export with {counts.pending} open change{counts.pending === 1 ? '' : 's'}
             </label>
           )}
         </div>
@@ -373,9 +262,10 @@ export function ExportPanel() {
 
         {exportInfo ? (
           <div className="export-done">
-            <span className="badge ok">Accepted redactions verified ✓</span>
+            <span className="verified-banner"><IconCheck size={14} />Accepted redactions verified</span>
             <div className="export-safe-downloads">
               <a className="button primary" href={exportInfo.redacted_url} download>
+                <IconDownload size={14} />
                 {exportInfo.censored_url ? 'Redacted PDF proof' : 'Download redacted PDF'}
               </a>
               {exportInfo.censored_url && (
@@ -390,6 +280,7 @@ export function ExportPanel() {
               )}
               {exportInfo.receipt_url && (
                 <a className="button" href={exportInfo.receipt_url} download>
+                  <IconDownload size={14} />
                   Verification receipt (no original text)
                 </a>
               )}
@@ -464,6 +355,7 @@ function SensitiveDownloads({ manifestUrl, legendUrl }: { manifestUrl: string; l
     <div className="legend-zone">
       <button type="button" className="mini danger-ghost" aria-expanded={open}
         onClick={() => { setOpen(!open); setConfirmed(false) }}>
+        <IconLock size={13} />
         {open ? 'Hide' : 'Show'} sensitive audit files
       </button>
       {open && (
@@ -486,5 +378,18 @@ function SensitiveDownloads({ manifestUrl, legendUrl }: { manifestUrl: string; l
         </div>
       )}
     </div>
+  )
+}
+
+
+function CheckItem({ done, warn, children }: { done: boolean; warn?: boolean; children: ReactNode }) {
+  const state = done ? 'done' : warn ? 'warn' : 'todo'
+  return (
+    <li className={`check check-${state}`}>
+      <span className="check-mark" aria-hidden="true">
+        {state === 'done' ? <IconCheck size={11} /> : state === 'warn' ? <IconAlert size={11} /> : null}
+      </span>
+      <span>{children}</span>
+    </li>
   )
 }

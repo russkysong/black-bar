@@ -46,6 +46,9 @@ export interface AppState {
   addWatchTerm: (term: string) => Promise<void>
   exportMode: ExportMode
   setExportMode: (mode: ExportMode) => void
+  /** proposal id → alias / pseudonym text for the main-viewer overlay */
+  styleLabels: Record<string, string>
+  refreshStyleLabels: () => Promise<void>
   setReplacement: (id: string, replacement: string) => Promise<void>
   select: (id: string | null) => void
   scrollTo: (id: string) => void
@@ -92,6 +95,7 @@ export const useStore = create<AppState>((set, get) => {
     if (!docId) return
     const { proposals } = await api.proposals(docId)
     set({ proposals })
+    void get().refreshStyleLabels()
   }
 
   const fail = (e: unknown) =>
@@ -192,8 +196,10 @@ export const useStore = create<AppState>((set, get) => {
           previewUrl: null,
           previewStale: true,
           exportInfo: null,
+          styleLabels: {},
           notice: 'Session restored',
         })
+        void get().refreshStyleLabels()
         return true
       } catch {
         window.location.hash = ''
@@ -225,6 +231,8 @@ export const useStore = create<AppState>((set, get) => {
         previewStale: true,
         exportInfo: null,
         exportRefusal: null,
+        styleLabels: {},
+        exportMode: 'box',
         busy: null,
         error: null,
         notice: null,
@@ -235,9 +243,28 @@ export const useStore = create<AppState>((set, get) => {
 
     watchlist: [],
     exportMode: 'box',
+    styleLabels: {},
     setExportMode: (mode) => {
       if (mode !== get().exportMode) invalidateExport()
       set({ exportMode: mode })
+      void get().refreshStyleLabels()
+    },
+    refreshStyleLabels: async () => {
+      const { docId, exportMode } = get()
+      if (!docId || exportMode === 'box') {
+        set({ styleLabels: {} })
+        return
+      }
+      try {
+        const { labels } = await api.styleLabels(docId, exportMode)
+        // Drop stale replies if the user switched mode mid-flight.
+        if (get().docId !== docId || get().exportMode !== exportMode) return
+        set({ styleLabels: labels })
+      } catch {
+        if (get().docId === docId && get().exportMode === exportMode) {
+          set({ styleLabels: {} })
+        }
+      }
     },
 
     setReplacement: async (id, replacement) => {
@@ -252,6 +279,7 @@ export const useStore = create<AppState>((set, get) => {
       try {
         // empty string clears the override back to the vault default
         await api.patchProposal(docId, id, { replacement })
+        await get().refreshStyleLabels()
       } catch (e) {
         fail(e)
         await refreshProposals()
@@ -361,6 +389,12 @@ export const useStore = create<AppState>((set, get) => {
                     ? { proposalId: firstProposal.id, nonce: Date.now() }
                     : null,
                 })
+                // Obvious hits (medium/high): accept immediately so review is
+                // for weak/review-tier leftovers, not constant clicking.
+                const autoIds = bulkAcceptable(result.proposals).map((p) => p.id)
+                if (autoIds.length > 0) {
+                  void get().setStatusBulk(autoIds, 'accepted')
+                }
               }
               set({
                 previewStale: true,
@@ -409,6 +443,7 @@ export const useStore = create<AppState>((set, get) => {
       }))
       try {
         await api.patchProposal(docId, id, { status })
+        await get().refreshStyleLabels()
       } catch (e) {
         fail(e)
         await refreshProposals()
@@ -436,6 +471,7 @@ export const useStore = create<AppState>((set, get) => {
       try {
         const { proposals } = await api.patchProposalsBulk(docId, ids, status)
         set({ proposals, previewStale: true })
+        await get().refreshStyleLabels()
       } catch (e) {
         fail(e)
         await refreshProposals()

@@ -87,6 +87,17 @@ class PreviewRequest(BaseModel):
         return "label" if self.alias_labels and self.mode == "box" else self.mode
 
 
+class StyleLabelsResponse(BaseModel):
+    """Live main-viewer labels for alias / pseudonym modes (before export).
+
+    Keys are proposal ids; values are the text drawn on accepted boxes in the
+    review overlay. Empty when mode is box or nothing is accepted yet.
+    """
+
+    mode: str
+    labels: dict[str, str] = Field(default_factory=dict)
+
+
 class SearchMatch(BaseModel):
     start: int
     end: int

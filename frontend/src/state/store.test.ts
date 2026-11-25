@@ -127,6 +127,9 @@ describe('completed detection refresh', () => {
       exported: false,
     })
     vi.spyOn(api, 'proposals').mockResolvedValue({ proposals: [found] })
+    const bulk = vi.spyOn(api, 'patchProposalsBulk').mockResolvedValue({
+      proposals: [{ ...found, status: 'accepted' }],
+    })
 
     useStore.setState({
       docId: 'doc', meta: before, proposals: [],
@@ -134,11 +137,13 @@ describe('completed detection refresh', () => {
     })
     await useStore.getState().startDetection('standard')
     await vi.advanceTimersByTimeAsync(750)
+    await vi.runAllTimersAsync()
 
     expect(useStore.getState().meta?.scanned_pages[0].ocr_used).toBe(true)
-    expect(useStore.getState().proposals).toEqual([found])
     expect(useStore.getState().selectedId).toBe('found')
     expect(useStore.getState().scrollTarget?.proposalId).toBe('found')
+    expect(bulk).toHaveBeenCalledWith('doc', ['found'], 'accepted')
+    expect(useStore.getState().proposals[0]?.status).toBe('accepted')
   })
 })
 

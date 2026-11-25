@@ -211,6 +211,11 @@ export const api = {
   addBox: (docId: string, box: RedactionBox) =>
     request<Proposal>(`/documents/${docId}/boxes`, json(box)),
 
+  styleLabels: (docId: string, mode: ExportMode) =>
+    request<{ mode: ExportMode; labels: Record<string, string> }>(
+      `/documents/${docId}/style-labels?mode=${encodeURIComponent(mode)}`,
+    ),
+
   makePreview: async (docId: string, mode: ExportMode) => {
     const result = await request<{ preview_url: string }>(`/documents/${docId}/preview`, json({ mode }))
     return { preview_url: withToken(result.preview_url) }

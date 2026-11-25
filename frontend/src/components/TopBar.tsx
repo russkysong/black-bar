@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react'
 import { localOcrReady } from '../lib/ocrSkip'
 import { reviewCounts, useStore } from '../state/store'
+import {
+  IconAlert, IconCheck, IconDot, IconFile, IconLock, IconPlus, IconFindMore,
+} from './icons'
 
 type EnvTone = 'ok' | 'warn'
 
@@ -73,10 +76,8 @@ export function TopBar() {
   const proposals = useStore((s) => s.proposals)
   const config = useStore((s) => s.config)
   const busy = useStore((s) => s.busy)
-  const previewStale = useStore((s) => s.previewStale)
-  const previewUrl = useStore((s) => s.previewUrl)
+  const exportInfo = useStore((s) => s.exportInfo)
   const startDetection = useStore((s) => s.startDetection)
-  const makePreview = useStore((s) => s.makePreview)
   const newDocument = useStore((s) => s.newDocument)
   const [envOpen, setEnvOpen] = useState(false)
 
@@ -91,7 +92,6 @@ export function TopBar() {
   if (!meta) return null
 
   const running = detection?.status === 'running'
-  const counts = reviewCounts(proposals)
   const hasResults = proposals.length > 0 || detection?.status === 'done'
   const detectLabel = running
     ? 'Detecting…'
@@ -99,24 +99,52 @@ export function TopBar() {
       ? 'Re-detect'
       : 'Detect'
   const hasExtras = Boolean(tools.presidio || tools.gliner)
-  const previewPrimary =
-    hasResults && counts.accepted > 0 && (previewStale || !previewUrl)
+
+  const counts = reviewCounts(proposals)
+  const decided = counts.accepted + counts.rejected
+  const detectState: StepState = running ? 'active' : hasResults ? 'done' : 'todo'
+  const reviewState: StepState =
+    !hasResults ? 'todo' : proposals.length > 0 && counts.pending === 0 ? 'done' : 'active'
+  const exportState: StepState = exportInfo ? 'done' : reviewState === 'done' ? 'active' : 'todo'
+  const missing = [!localOcrReady(tools) && 'OCR', !tools.libreoffice && 'LibreOffice'].filter(Boolean)
+  const envShort = env.tone === 'ok' ? 'Tools ready' : `${missing.join(' + ')} missing`
 
   return (
     <header className="topbar">
       <div className="brand" title="Black-Bar">
-        <img className="brand-mark" src="/favicon.svg" alt="" width={17} height={17} />
+        <img className="brand-mark" src="/favicon.svg" alt="" width={18} height={18} />
         Black-Bar
       </div>
       <div className="doc-name" title={meta.filename}>
-        {meta.filename} <span className="muted">· {meta.page_count} page{meta.page_count === 1 ? '' : 's'}</span>
+        <IconFile size={14} />
+        <span className="doc-file">{meta.filename}</span>
+        <span className="doc-pages">{meta.page_count} page{meta.page_count === 1 ? '' : 's'}</span>
       </div>
+
+      <ol className="flow" aria-label="Redaction progress">
+        <li className={`flow-step ${detectState}`}>
+          <span className="flow-mark" aria-hidden="true">{detectState === 'done' ? <IconCheck size={12} /> : null}</span>
+          Detect
+        </li>
+        <li className={`flow-step ${reviewState}`}>
+          <span className="flow-mark" aria-hidden="true">{reviewState === 'done' ? <IconCheck size={12} /> : null}</span>
+          Review
+          {proposals.length > 0 && (
+            <span className="flow-count">{decided}/{proposals.length}</span>
+          )}
+        </li>
+        <li className={`flow-step ${exportState}`}>
+          <span className="flow-mark" aria-hidden="true">{exportState === 'done' ? <IconCheck size={12} /> : null}</span>
+          Export
+        </li>
+      </ol>
 
       <div className="topbar-actions">
         <span
-          className="badge ok"
+          className="chip chip-local"
           title="Privacy: the review UI talks only to the localhost Black-Bar API. Capability status is separate."
         >
+          <IconLock size={13} />
           Local only
         </span>
 
@@ -124,22 +152,25 @@ export function TopBar() {
           <div className="env-chip-wrap">
             <button
               type="button"
-              className={`badge env-chip ${env.tone}`}
+              className={`chip env-chip ${env.tone}`}
               aria-expanded={envOpen}
               aria-controls="env-detail"
-              title="Local capability status (OCR, conversion). Privacy is the Local only badge."
+              aria-label={`Local tools: ${env.label}`}
+              title={env.label}
               onClick={() => setEnvOpen((v) => !v)}
             >
-              {env.label}
+              {env.tone === 'ok' ? <IconDot size={12} /> : <IconAlert size={13} />}
+              {envShort}
             </button>
             {envOpen && (
               <div id="env-detail" className="env-detail" role="region" aria-label="Capability details">
+                <p className="env-detail-title">{env.label}</p>
                 <ul>
                   {env.detail.map((line) => (
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
-                <p className="env-doctor-hint muted">
+                <p className="env-doctor-hint">
                   Exact check: run <code>redactor doctor</code> in the project venv, fix missing tools,
                   then restart the Black-Bar app so config reloads.
                 </p>
@@ -148,19 +179,21 @@ export function TopBar() {
           </div>
         )}
 
+        <span className="topbar-divider" aria-hidden="true" />
+
         <button
           type="button"
-          className={hasResults ? undefined : 'primary'}
+          className={hasResults ? 'on-ink detect' : 'on-ink detect primary'}
           onClick={() => startDetection('standard')}
           disabled={running || !!busy}
           title="Standard detection: regex, contract structure, and local NER. High precision. Nothing leaves this machine."
         >
-          {detectLabel}
+          <span>{detectLabel}</span>
         </button>
 
         <button
           type="button"
-          className="mini"
+          className="on-ink"
           onClick={() => startDetection('thorough')}
           disabled={running || !!busy}
           title={
@@ -169,35 +202,23 @@ export function TopBar() {
               : 'Thorough: look harder. Extra local detectors (GLiNER/Presidio) are optional — install for more coverage.'
           }
         >
-          Find more
+          <IconFindMore size={14} />
+          <span>Find more</span>
         </button>
 
         <button
           type="button"
-          className={previewPrimary ? 'primary' : undefined}
-          onClick={makePreview}
-          disabled={running || !!busy || counts.accepted === 0}
-          title={
-            counts.accepted === 0
-              ? 'Accept at least one redaction before Preview'
-              : previewStale
-                ? 'Decisions changed since last preview — re-run Preview'
-                : 'Authoritative server-burned redacted preview'
-          }
-        >
-          Preview{previewStale && counts.accepted > 0 ? ' *' : ''}
-        </button>
-
-        <button
-          type="button"
-          className="mini"
+          className="on-ink ghost"
           onClick={newDocument}
           disabled={running || !!busy}
           title="Leave this document and upload another"
         >
-          New
+          <IconPlus size={14} />
+          <span>New</span>
         </button>
       </div>
     </header>
   )
 }
+
+type StepState = 'todo' | 'active' | 'done'

@@ -158,6 +158,46 @@ def test_preview_pdf_allows_same_origin_frame(client):
     assert "frame-ancestors 'none'" in health.headers["content-security-policy"]
 
 
+def test_style_labels_for_main_viewer(client, tmp_path, monkeypatch):
+    """Alias / pseudonym maps for the live main-viewer overlay (no PDF burn)."""
+    from redactor import pseudonyms as pseudo_mod
+
+    monkeypatch.setattr(
+        service,
+        "get_vault",
+        lambda: pseudo_mod.PseudonymVault(tmp_path / "pseudonyms.json"),
+    )
+
+    doc_id = _upload(client, CORPUS / "nda_two_party.pdf")
+    _detect_and_wait(client, doc_id)
+    proposals = client.get(f"/api/v1/documents/{doc_id}/proposals").json()["proposals"]
+    assert proposals
+    pid = proposals[0]["id"]
+    client.patch(
+        f"/api/v1/documents/{doc_id}/proposals/{pid}",
+        json={"status": "accepted"},
+    )
+
+    empty = client.get(f"/api/v1/documents/{doc_id}/style-labels?mode=box")
+    assert empty.status_code == 200
+    assert empty.json() == {"mode": "box", "labels": {}}
+
+    labeled = client.get(f"/api/v1/documents/{doc_id}/style-labels?mode=label")
+    assert labeled.status_code == 200
+    body = labeled.json()
+    assert body["mode"] == "label"
+    assert pid in body["labels"]
+    assert body["labels"][pid]
+
+    replaced = client.get(f"/api/v1/documents/{doc_id}/style-labels?mode=replace")
+    assert replaced.status_code == 200
+    rbody = replaced.json()
+    assert rbody["mode"] == "replace"
+    assert pid in rbody["labels"]
+    assert rbody["labels"][pid]
+    assert rbody["labels"][pid] != proposals[0]["span"]["text"]
+
+
 def test_legacy_upload_reports_conversion_preflight(client, monkeypatch):
     import redactor.office.convert as convert
 

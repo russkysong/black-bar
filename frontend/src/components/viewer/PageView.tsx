@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { Proposal } from '../../types'
+import { textRunsFromPdfContent, type PageTextRun } from '../../lib/pageTextStyle'
 import { OverlayLayer } from './OverlayLayer'
 
 /**
@@ -9,7 +10,7 @@ import { OverlayLayer } from './OverlayLayer'
  * the viewport hold a rendered canvas, keeping memory flat on 100-page docs.
  */
 export const PageView = memo(function PageView({
-  pdf, pageNo, widthPx, heightPx, scale, pageProposals,
+  pdf, pageNo, widthPx, heightPx, scale, pageProposals, pageHeightPt,
 }: {
   pdf: PDFDocumentProxy | null
   pageNo: number
@@ -17,11 +18,13 @@ export const PageView = memo(function PageView({
   heightPx: number
   scale: number
   pageProposals: Proposal[]
+  pageHeightPt: number
 }) {
   const holderRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [visible, setVisible] = useState(false)
   const [rendered, setRendered] = useState(false)
+  const [textRuns, setTextRuns] = useState<PageTextRun[]>([])
 
   useEffect(() => {
     const el = holderRef.current
@@ -52,12 +55,16 @@ export const PageView = memo(function PageView({
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       await page.render({ canvasContext: ctx, viewport, canvas }).promise.catch(() => {})
+      const content = await page.getTextContent()
+      if (cancelled) return
+      const items = content.items.flatMap((it) => ('str' in it ? [it] : []))
+      setTextRuns(textRunsFromPdfContent(items, pageHeightPt, content.styles))
       if (!cancelled) setRendered(true)
     })()
     return () => {
       cancelled = true
     }
-  }, [pdf, pageNo, scale, visible])
+  }, [pdf, pageNo, scale, visible, pageHeightPt])
 
   return (
     <div
@@ -78,6 +85,7 @@ export const PageView = memo(function PageView({
         widthPx={widthPx}
         heightPx={heightPx}
         pageProposals={pageProposals}
+        textRuns={textRuns}
       />
     </div>
   )

@@ -115,6 +115,15 @@ p { margin: 0 0 16px; }
 
 .count { margin: 0 0 0 auto; font-size: .9rem; color: var(--muted); }
 .choice-hint { font-size: .9rem; color: var(--muted); }
+.try-install {
+  margin-top: 24px;
+  padding: 20px 24px;
+  border: 1px solid #c9c5b8;
+  border-radius: 12px;
+  background: #fbfaf6;
+}
+.try-install p { margin: 0 0 16px; max-width: 66ch; color: #3f3d36; }
+.try-install .actions { margin-top: 0; }
 .detail-toggle {
   max-width: 100%; padding: 1px 3px; border: 0; border-radius: 3px; font: inherit;
   background: #dce7ed; color: #23445c; text-align: left; text-decoration: underline;

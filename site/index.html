@@ -22,8 +22,8 @@
   <meta name="twitter:image" content="https://blackbar.pages.dev/og.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="landing.css?v=20261121-1">
-  <script src="walkthrough.js?v=20261110-4" defer></script>
+  <link rel="stylesheet" href="landing.css?v=20261124-1">
+  <script src="walkthrough.js?v=20261124-1" defer></script>
   <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "98ec71df03534eaeaf5a1f7c012f5cae"}'></script><!-- End Cloudflare Web Analytics -->
 </head>
 <body>
@@ -35,6 +35,8 @@
         Black-Bar
       </a>
       <div class="links">
+        <a href="#walkthrough">Try the example</a>
+        <a href="#start">Install</a>
         <a href="https://codeberg.org/russkysong/black-bar">Codeberg</a>
       </div>
     </div>
@@ -66,19 +68,22 @@
     </header>
 
     <section class="walkthrough" id="walkthrough" aria-labelledby="walkthrough-heading">
-      <h2 id="walkthrough-heading">See how Black-Bar redacts</h2>
-      <p>You choose what to redact. Try it on this sample services agreement.</p>
+      <h2 id="walkthrough-heading">Try it online on a fixed sample</h2>
+      <p>Choose what to redact in a sample services agreement, a Korean–English NDA excerpt, and a scanned-page mock. Everything runs in this tab — nothing is uploaded. When you are ready for your own files, install Black-Bar below.</p>
       <div data-walkthrough></div>
       <noscript><p>Enable JavaScript to try the interactive redaction.</p></noscript>
     </section>
 
     <section class="setup" id="start" aria-labelledby="setup-heading">
-      <h2 id="setup-heading">Install Black-Bar</h2>
-      <p>Set up and run on your computer. macOS and Linux instructions below.</p>
-      <a class="button" href="https://codeberg.org/russkysong/black-bar/src/branch/main/docs/LOCALHOST.md">Open the install guide</a>
-      <details>
-        <summary>Setup commands · macOS / Linux</summary>
-        <p>Requires Git, Python 3.10+, and Node.js 20.19+ (20.x) or 22.12+.</p>
+      <h2 id="setup-heading">Install Black-Bar for your documents</h2>
+      <p>The public site is walkthrough-only. Real detection, OCR, and export run on your computer at <code>127.0.0.1</code>. macOS, Linux, and Windows are supported.</p>
+      <div class="actions">
+        <a class="button" href="https://codeberg.org/russkysong/black-bar/src/branch/main/docs/LOCALHOST.md">Open the install guide</a>
+        <a class="text-action" href="how-documents-are-handled/">How documents are handled</a>
+      </div>
+      <details open>
+        <summary>One path · macOS / Linux</summary>
+        <p>Requires Git, Python 3.10+, and Node.js 20.19+ (20.x) or 22.12+. Then open <a href="http://127.0.0.1:8000">127.0.0.1:8000</a>.</p>
         <pre>git clone https://codeberg.org/russkysong/black-bar.git
 cd black-bar
 python3 -m venv .venv
@@ -88,7 +93,19 @@ python3 -m venv .venv
 (cd frontend &amp;&amp; npm ci &amp;&amp; npm run build)
 .venv/bin/redactor doctor
 .venv/bin/redactor serve</pre>
-        <p>Open <a href="http://127.0.0.1:8000">127.0.0.1:8000</a> after the server starts.</p>
+      </details>
+      <details>
+        <summary>Windows (PowerShell)</summary>
+        <p>Requires Git, Python 3.10+, and Node.js 20.19+ (20.x) or 22.12+. Then open <a href="http://127.0.0.1:8000">127.0.0.1:8000</a>.</p>
+        <pre>git clone https://codeberg.org/russkysong/black-bar.git
+cd black-bar
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m spacy download en_core_web_md
+.\.venv\Scripts\python.exe -m spacy download ko_core_news_sm
+cd frontend; npm ci; npm run build; cd ..
+.\.venv\Scripts\redactor.exe doctor
+.\.venv\Scripts\redactor.exe serve</pre>
       </details>
     </section>
   </main>

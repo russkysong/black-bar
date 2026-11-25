@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import type { DragEvent } from 'react'
 import { localOcrReady } from '../lib/ocrSkip'
 import { useStore } from '../state/store'
+import { IconLock } from './icons'
 
 export function UploadScreen() {
   const uploadDocument = useStore((s) => s.uploadDocument)
@@ -44,7 +45,7 @@ export function UploadScreen() {
           <img className="upload-mark" src="/favicon.svg" alt="" width={40} height={40} />
           Black-Bar
         </h1>
-        <span className="badge ok">Local only</span>
+        <span className="badge ok"><IconLock size={13} />Local only</span>
       </header>
       <section className="upload-content" aria-labelledby="upload-title">
         <div className="upload-intro">
@@ -65,10 +66,11 @@ export function UploadScreen() {
           onDrop={onDrop}
           onClick={openPicker}
         >
-          <svg className="upload-file-icon" width="36" height="44" viewBox="0 0 36 44" fill="none" aria-hidden="true">
+          <svg className="upload-file-icon" width="44" height="54" viewBox="0 0 36 44" fill="none" aria-hidden="true">
             <path d="M5 1h17l9 9v33H5zM22 1v10h9" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
             <path d="M11 19h14M11 32h10" stroke="currentColor" strokeWidth="1.5" />
             <path d="M11 23h15v5H11z" fill="currentColor" />
+            <path className="redline-bar" d="M8 22v7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           </svg>
           <span className="dropzone-title">{busy ? 'Opening your document…' : 'Drop your file here'}</span>
           <span className="dropzone-formats">PDF, Word, PowerPoint, Excel, HTML, Markdown, or image</span>

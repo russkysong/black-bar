@@ -313,12 +313,23 @@ _LISTENER = _LoListener()
 
 
 _MACOS_SOFFICE = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
+_WINDOWS_SOFFICE = Path(r"C:\Program Files\LibreOffice\program\soffice.exe")
 
 
 def _resolve_soffice_bin(
-    configured: str, *, platform: str | None = None, app_exists: bool | None = None
+    configured: str,
+    *,
+    platform: str | None = None,
+    app_exists: bool | None = None,
+    windows_bin: Path | None = None,
+    windows_exists: bool | None = None,
 ) -> str:
-    """Prefer a stable macOS application unless the operator chose a binary."""
+    """Prefer a known LibreOffice install unless the operator chose a binary.
+
+    macOS uses the application bundle. Windows uses Program Files when `soffice`
+    is not already a full path. Linux keeps the name `soffice` so `shutil.which`
+    finds the distro package.
+    """
     platform = platform or sys.platform
     if configured != "soffice":
         return configured
@@ -326,6 +337,12 @@ def _resolve_soffice_bin(
         exists = Path(_MACOS_SOFFICE).is_file() if app_exists is None else app_exists
         if exists:
             return _MACOS_SOFFICE
+        return configured
+    if platform == "win32":
+        candidate = _WINDOWS_SOFFICE if windows_bin is None else windows_bin
+        exists = candidate.is_file() if windows_exists is None else windows_exists
+        if exists:
+            return str(candidate)
     return configured
 
 

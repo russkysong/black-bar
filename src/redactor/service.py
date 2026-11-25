@@ -246,6 +246,15 @@ def run_detection(
                         for span in spans
                     ]
                     proposals = [p for p in proposals if p.boxes]
+                    # DualDraft-style two-column pages: pair opposite entities
+                    # and keep the same surface text in lockstep.
+                    from redactor.pdf.twocolumn import (
+                        pair_twocolumn_proposals,
+                        sync_same_text_status,
+                    )
+
+                    proposals = pair_twocolumn_proposals(pdoc, proposals)
+                    proposals = sync_same_text_status(proposals)
                     ocr_pages = pdoc.ocr_pages
                     ocr_skips = dict(pdoc.ocr_skip_reasons)
 
@@ -436,6 +445,15 @@ def redact_text_everywhere(
                     replacement=replacement,
                 )
             )
+        if kind not in OFFICE_KINDS and created:
+            from redactor.pdf.twocolumn import pair_twocolumn_proposals
+
+            with PdfDocument(store.original_pdf(doc_id), ocr=True) as pdoc:
+                paired = pair_twocolumn_proposals(pdoc, created)
+            # pair_twocolumn returns seed+extras; only append the new partners.
+            created_ids = {p.id for p in created}
+            extras = [p for p in paired if p.id not in created_ids]
+            created.extend(extras)
         state.proposals.extend(created)
         store.save(doc_id, state)
     return created

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { reviewCounts, useStore } from '../state/store'
 import { scannedExportNextStep } from '../lib/ocrSkip'
 import { exportReadinessLines } from '../lib/exportReadiness'
-import { IconAlert, IconCheck, IconDownload, IconLock } from './icons'
+import { IconCheck, IconDownload, IconLock } from './icons'
 
 const MODE_LABEL: Record<string, string> = {
   box: 'Black out',
@@ -102,11 +102,14 @@ export function ExportPanel() {
   const exportWithScanRisk = () => doExport(true, !allowIncomplete)
 
   const officeHint = meta && meta.kind !== 'pdf' ? (
-    <p className="hint export-hint">
-      Office document: highlight positions on the review PDF are approximate;
-      edits in the .{meta.kind} file are exact. Prefer the PDF proof for sharing.
+    <p className="export-hint export-note">
+      Highlight positions on the review PDF are approximate; edits in the .{meta.kind} are exact.
     </p>
   ) : null
+
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+  const styleLabel = MODE_LABEL[exportMode] ?? exportMode
+  const exportLabel = `Export ${plural(counts.accepted, 'redaction')} · ${styleLabel}`
 
   return (
     <section className="export-pane export-pane-compact">
@@ -114,9 +117,9 @@ export function ExportPanel() {
         <h2>Export</h2>
         <span className="export-sub">Verified on export</span>
       </div>
-      {officeHint}
 
       <div className="export-footer">
+        {officeHint}
         {exportMode === 'replace' && (
           <p className="hint export-hint">
             Replace: the same original always gets the same stand-in on this machine. The legend
@@ -126,33 +129,18 @@ export function ExportPanel() {
         )}
 
         <div className="export-readiness" aria-label="Export readiness">
-          <ul className="checklist">
-            <CheckItem done={detection?.status === 'done'}>
-              {detection?.status === 'done'
-                ? `Detection complete · ${proposals.length} finding${proposals.length === 1 ? '' : 's'}`
-                : detecting ? 'Detection running…' : 'Detection not run yet'}
-            </CheckItem>
-            <CheckItem done={counts.accepted > 0}>
-              {counts.accepted} redaction{counts.accepted === 1 ? '' : 's'} accepted
-            </CheckItem>
-            <CheckItem done={counts.pending === 0} warn={counts.pending > 0}>
-              {counts.pending === 0
-                ? `All findings decided · ${counts.rejected} rejected`
-                : `${counts.pending} open change${counts.pending === 1 ? '' : 's'} to review`}
-            </CheckItem>
-            <CheckItem done={unscanned.length === 0} warn={unscanned.length > 0}>
-              {unscanned.length > 0
-                ? `${unscanned.length} unscanned image page${unscanned.length === 1 ? '' : 's'}`
-                : ocrPages.length > 0
-                  ? `OCR read ${ocrPages.length} page${ocrPages.length === 1 ? '' : 's'}`
-                  : 'No image-only pages'}
-            </CheckItem>
-          </ul>
-          <div className="readiness-row">
-            Style: <strong>{MODE_LABEL[exportMode] ?? exportMode}</strong>
-          </div>
-          <p className="readiness-promise">
-            Export checks accepted redactions.
+          <p className="export-status" aria-live="polite">
+            {detection?.status !== 'done' ? (
+              detecting ? 'Detection running…' : 'Detection not run yet'
+            ) : (
+              <>
+                {plural(proposals.length, 'finding')} · {counts.accepted} accepted ·{' '}
+                {counts.pending > 0
+                  ? <strong className="export-status-open">{counts.pending} open</strong>
+                  : 'all decided'}
+                {ocrPages.length > 0 && <> · OCR read {plural(ocrPages.length, 'page')}</>}
+              </>
+            )}
           </p>
           {readinessLines.some((line) => !line.includes('still unreviewed')) && (
             <ul className="readiness-states">
@@ -314,7 +302,7 @@ export function ExportPanel() {
                     : 'Export with acknowledged scanned-page risk'
             }
           >
-            Export with scan risk ({counts.accepted} redaction{counts.accepted === 1 ? '' : 's'})
+            Export with scan risk · {plural(counts.accepted, 'redaction')} · {styleLabel}
           </button>
         ) : (
           <button
@@ -329,7 +317,7 @@ export function ExportPanel() {
                   : 'Export and verify extraction safety'
             }
           >
-            Export ({counts.accepted} redaction{counts.accepted === 1 ? '' : 's'})
+            {exportLabel}
           </button>
         )}
         {exportInfo && (
@@ -381,15 +369,3 @@ function SensitiveDownloads({ manifestUrl, legendUrl }: { manifestUrl: string; l
   )
 }
 
-
-function CheckItem({ done, warn, children }: { done: boolean; warn?: boolean; children: ReactNode }) {
-  const state = done ? 'done' : warn ? 'warn' : 'todo'
-  return (
-    <li className={`check check-${state}`}>
-      <span className="check-mark" aria-hidden="true">
-        {state === 'done' ? <IconCheck size={11} /> : state === 'warn' ? <IconAlert size={11} /> : null}
-      </span>
-      <span>{children}</span>
-    </li>
-  )
-}

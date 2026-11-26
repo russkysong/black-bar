@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   bulkAcceptable,
-  groupProposalsForDisplay,
-  groupByCategory,
-  orderProposalsForReview,
+  reviewSequence,
   reviewCompleteness,
   reviewCounts,
   useStore,
 } from '../../state/store'
-import type { DisplayProposal } from '../../state/store'
+import type { DisplayProposal, ReviewOrder } from '../../state/store'
 import type { Proposal } from '../../types'
 import { IconCheck, IconChevron, IconSearch, IconTrash, IconUndo, IconWatch, IconX } from '../icons'
 
@@ -186,6 +184,12 @@ const SENSITIVITY_LABEL: Record<string, string> = {
   review: 'Review',
 }
 
+const ORDER_OPTIONS: [ReviewOrder, string, string][] = [
+  ['reading', 'Page', 'Top to bottom on each page. Two-column pages go line by line across both columns.'],
+  ['confidence', 'Confidence', 'Most certain first'],
+  ['type', 'Type', 'Grouped by kind (people, dates…), page order inside each group'],
+]
+
 export function ProposalList() {
   const proposals = useStore((s) => s.proposals)
   const selectedId = useStore((s) => s.selectedId)
@@ -196,16 +200,32 @@ export function ProposalList() {
   const removeProposal = useStore((s) => s.removeProposal)
   const addWatchTerm = useStore((s) => s.addWatchTerm)
 
-  const ordered = useMemo(() => orderProposalsForReview(proposals), [proposals])
-  const groups = useMemo(
-    () => new Map(
-      [...groupByCategory(ordered).entries()].map(([category, items]) => [
-        category,
-        groupProposalsForDisplay(items),
-      ]),
-    ),
-    [ordered],
+  const reviewOrder = useStore((s) => s.reviewOrder)
+  const setReviewOrder = useStore((s) => s.setReviewOrder)
+  const autoAccepted = useStore((s) => s.autoAccepted)
+  const autoStats = useStore((s) => s.autoStats)
+  const autoSet = useMemo(() => new Set(autoAccepted), [autoAccepted])
+
+  const rows = useMemo(() => reviewSequence(proposals, reviewOrder), [proposals, reviewOrder])
+  // Type view keeps category headings; the other two are one flat list.
+  const groups = useMemo(() => {
+    const m = new Map<string, DisplayProposal[]>()
+    for (const d of rows) {
+      const key = reviewOrder === 'type' ? (d.proposal.span?.category ?? 'manual') : ''
+      m.set(key, [...(m.get(key) ?? []), d])
+    }
+    return m
+  }, [rows, reviewOrder])
+  const autoRows = useMemo(
+    () => rows.filter((d) => d.occurrences.some((p) => autoSet.has(p.id))),
+    [rows, autoSet],
   )
+  const nextAuto = () => {
+    if (autoRows.length === 0) return
+    const at = autoRows.findIndex((d) => d.occurrences.some((p) => p.id === selectedId))
+    scrollTo(autoRows[(at + 1) % autoRows.length].proposal.id)
+  }
+  const checked = autoStats.kept + autoStats.undone
   const counts = useMemo(() => reviewCounts(proposals), [proposals])
   const complete = useMemo(() => reviewCompleteness(proposals), [proposals])
   const bulkIds = useMemo(() => bulkAcceptable(proposals).map((p) => p.id), [proposals])
@@ -286,6 +306,27 @@ export function ProposalList() {
           <span className="legend legend-accepted"><b>{counts.accepted}</b> accepted</span>
           <span className="legend legend-rejected"><b>{counts.rejected}</b> rejected</span>
         </div>
+        {(autoRows.length > 0 || checked > 0) && (
+          <div className="auto-check">
+            {autoRows.length > 0 && (
+              <button
+                className="mini"
+                onClick={nextAuto}
+                title="Blacked out by the app, not by you yet. Jump to the next one; press a to keep it or r to undo it."
+              >
+                Check {autoRows.length} auto pick{autoRows.length === 1 ? '' : 's'}
+              </button>
+            )}
+            {checked > 0 && (
+              <span
+                className="auto-tally"
+                title="Auto picks you have checked on this machine, across documents. Unchecked picks are not counted."
+              >
+                Auto picks kept: {autoStats.kept} of {checked} ({Math.round((autoStats.kept / checked) * 100)}%)
+              </span>
+            )}
+          </div>
+        )}
         {(bulkIds.length > 0 || highIds.length > 0) && (
           <div className="sidebar-bulk">
             {bulkIds.length > 0 && (
@@ -310,12 +351,28 @@ export function ProposalList() {
           </div>
         )}
       </div>
+      <div className="review-order" role="radiogroup" aria-label="List order">
+        <span className="review-order-label">Order</span>
+        {ORDER_OPTIONS.map(([value, text, hint]) => (
+          <button
+            key={value}
+            role="radio"
+            aria-checked={reviewOrder === value}
+            className={`mini${reviewOrder === value ? ' active' : ''}`}
+            title={hint}
+            onClick={() => setReviewOrder(value)}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
       <div className="sidebar-groups">
         {[...groups.entries()].map(([category, items]) => (
           <CategoryGroup
-            key={category}
-            label={CATEGORY_LABELS[category] ?? category}
+            key={category || reviewOrder}
+            label={category ? (CATEGORY_LABELS[category] ?? category) : null}
             items={items}
+            autoSet={autoSet}
             selectedId={selectedId}
             onSelect={scrollTo}
             onStatus={setStatusForName}
@@ -405,10 +462,11 @@ function VirtualizedItems({
 }
 
 function CategoryGroup({
-  label, items, selectedId, onSelect, onStatus, onBulk, onDelete, onWatch,
+  label, items, autoSet, selectedId, onSelect, onStatus, onBulk, onDelete, onWatch,
 }: {
-  label: string
+  label: string | null
   items: DisplayProposal[]
+  autoSet: Set<string>
   selectedId: string | null
   onSelect: (id: string) => void
   onStatus: (id: string, status: 'accepted' | 'rejected' | 'proposed') => void
@@ -418,6 +476,105 @@ function CategoryGroup({
 }) {
   const pending = bulkAcceptable(items.flatMap((item) => item.occurrences))
   const exportMode = useStore((s) => s.exportMode)
+  const renderRow = (item: DisplayProposal) => {
+    const p = item.proposal
+    const label = p.span ? p.span.text : `manual box (page ${p.boxes[0].page + 1})`
+    const isAuto = item.occurrences.some((o) => autoSet.has(o.id))
+    return (
+    <li
+      key={p.id}
+      role="option"
+      aria-selected={item.occurrences.some((o) => o.id === selectedId)}
+      tabIndex={0}
+      aria-keyshortcuts="Enter Space a r Delete"
+      className={`proposal-item status-${p.status}${isAuto ? ' auto' : ''}${item.occurrences.some((o) => o.id === selectedId) ? ' selected' : ''}`}
+      onClick={() => onSelect(p.id)}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelect(p.id)
+        }
+      }}
+    >
+      <span className="change-bar" aria-hidden="true" />
+      <div className="proposal-body">
+      <div className="proposal-text" title={label}>{label}</div>
+      <div className="proposal-meta">
+        <span>p.{item.pageNumbers.join(', ')}</span>
+        {isAuto && (
+          <span className="auto-badge" title="Blacked out by the app. Press a or ✓ to keep it, r or ✕ to undo.">
+            Auto · check
+          </span>
+        )}
+        {p.span && <span className="sources">{p.span.sources.join(' + ')}</span>}
+        {p.span && p.span.confidence < 0.98 && (
+          <span
+            className={p.span.confidence < 0.8 ? 'confidence weak' : 'confidence'}
+            title="Detector confidence for this span"
+          >
+            {Math.round(p.span.confidence * 100)}%
+          </span>
+        )}
+        {p.span?.sensitivity && p.span.sensitivity !== 'medium' && (
+          <span
+            className={`sensitivity sensitivity-${p.span.sensitivity}`}
+            title={
+              p.span.sensitivity === 'high'
+                ? 'Sensitivity: high — safe to bulk-accept (not yet redacted)'
+                : `Sensitivity: ${p.span.sensitivity}`
+            }
+          >
+            {SENSITIVITY_LABEL[p.span.sensitivity] ?? p.span.sensitivity}
+          </span>
+        )}
+      </div>
+      {exportMode === 'replace' && p.status === 'accepted' && p.span && (
+        <ReplacementEditor proposal={p} />
+      )}
+      </div>
+      <div className="proposal-actions" onClick={(e) => e.stopPropagation()}>
+        {(p.status !== 'accepted' || isAuto) && (
+          <button
+            className="icon-btn accept"
+            aria-label={isAuto ? `Keep ${label}` : `Accept ${label}`}
+            title={isAuto ? 'Keep this auto pick (a)' : 'Accept (a)'}
+            onClick={() => onStatus(p.id, 'accepted')}
+          >
+            <IconCheck />
+          </button>
+        )}
+        {p.status !== 'rejected' && p.span && (
+          <button
+            className="icon-btn reject"
+            aria-label={`Reject ${label}`}
+            title="Reject (r)"
+            onClick={() => onStatus(p.id, 'rejected')}
+          >
+            <IconX />
+          </button>
+        )}
+        {p.status !== 'proposed' && p.span && (
+          <button className="icon-btn undo" onClick={() => onStatus(p.id, 'proposed')} title="Reset to open" aria-label={`Reset ${label}`}>
+            <IconUndo />
+          </button>
+        )}
+        {p.span && (
+          <button className="icon-btn watch" onClick={() => onWatch(p.span!.text)} title="Add to watchlist" aria-label={`Watchlist ${label}`}>
+            <IconWatch />
+          </button>
+        )}
+        {!p.span && (
+          <button className="icon-btn reject" onClick={() => onDelete(p.id)} title="Delete manual box" aria-label="Delete manual box">
+            <IconTrash />
+          </button>
+        )}
+      </div>
+    </li>
+    )
+  }
+  const list = <VirtualizedItems items={items} renderItem={renderRow} />
+  if (label === null) return <div className="category-group flat">{list}</div>
   return (
     <details open className="category-group">
       <summary>
@@ -436,100 +593,7 @@ function CategoryGroup({
           </button>
         )}
       </summary>
-      <VirtualizedItems
-        items={items}
-        renderItem={(item) => {
-          const p = item.proposal
-          const label = p.span ? p.span.text : `manual box (page ${p.boxes[0].page + 1})`
-          return (
-          <li
-            key={p.id}
-            role="option"
-            aria-selected={p.id === selectedId}
-            tabIndex={0}
-            aria-keyshortcuts="Enter Space a r Delete"
-            className={`proposal-item status-${p.status}${p.id === selectedId ? ' selected' : ''}`}
-            onClick={() => onSelect(p.id)}
-            onKeyDown={(e) => {
-              if (e.target !== e.currentTarget) return
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onSelect(p.id)
-              }
-            }}
-          >
-            <span className="change-bar" aria-hidden="true" />
-            <div className="proposal-body">
-            <div className="proposal-text" title={label}>{label}</div>
-            <div className="proposal-meta">
-              <span>p.{item.pageNumbers.join(', ')}</span>
-              {p.span && <span className="sources">{p.span.sources.join(' + ')}</span>}
-              {p.span && p.span.confidence < 0.98 && (
-                <span
-                  className={p.span.confidence < 0.8 ? 'confidence weak' : 'confidence'}
-                  title="Detector confidence for this span"
-                >
-                  {Math.round(p.span.confidence * 100)}%
-                </span>
-              )}
-              {p.span?.sensitivity && p.span.sensitivity !== 'medium' && (
-                <span
-                  className={`sensitivity sensitivity-${p.span.sensitivity}`}
-                  title={
-                    p.span.sensitivity === 'high'
-                      ? 'Sensitivity: high — safe to bulk-accept (not yet redacted)'
-                      : `Sensitivity: ${p.span.sensitivity}`
-                  }
-                >
-                  {SENSITIVITY_LABEL[p.span.sensitivity] ?? p.span.sensitivity}
-                </span>
-              )}
-            </div>
-            {exportMode === 'replace' && p.status === 'accepted' && p.span && (
-              <ReplacementEditor proposal={p} />
-            )}
-            </div>
-            <div className="proposal-actions" onClick={(e) => e.stopPropagation()}>
-              {p.status !== 'accepted' && (
-                <button
-                  className="icon-btn accept"
-                  aria-label={`Accept ${label}`}
-                  title="Accept (a)"
-                  onClick={() => onStatus(p.id, 'accepted')}
-                >
-                  <IconCheck />
-                </button>
-              )}
-              {p.status !== 'rejected' && p.span && (
-                <button
-                  className="icon-btn reject"
-                  aria-label={`Reject ${label}`}
-                  title="Reject (r)"
-                  onClick={() => onStatus(p.id, 'rejected')}
-                >
-                  <IconX />
-                </button>
-              )}
-              {p.status !== 'proposed' && p.span && (
-                <button className="icon-btn undo" onClick={() => onStatus(p.id, 'proposed')} title="Reset to open" aria-label={`Reset ${label}`}>
-                  <IconUndo />
-                </button>
-              )}
-              {p.span && (
-                <button className="icon-btn watch" onClick={() => onWatch(p.span!.text)} title="Add to watchlist" aria-label={`Watchlist ${label}`}>
-                  <IconWatch />
-                </button>
-              )}
-              {!p.span && (
-                <button className="icon-btn reject" onClick={() => onDelete(p.id)} title="Delete manual box" aria-label="Delete manual box">
-                  <IconTrash />
-                </button>
-              )}
-            </div>
-          </li>
-          )
-        }}
-      />
+      {list}
     </details>
   )
 }

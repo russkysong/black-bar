@@ -5,7 +5,7 @@ import {
   bulkAcceptable,
   estimateDetectSeconds,
   groupByCategory,
-  orderProposalsForReview,
+  reviewSequence,
   reviewCompleteness,
   reviewCounts,
   useStore,
@@ -168,16 +168,57 @@ describe('bulkAcceptable', () => {
   })
 })
 
-describe('orderProposalsForReview', () => {
-  it('shows pending uncertain spans before already-reviewed and routine spans', () => {
-    const ordered = orderProposalsForReview([
-      proposal('accepted', 'person', 'accepted', 'review'),
-      proposal('medium', 'person', 'proposed', 'medium'),
-      proposal('low', 'person', 'proposed', 'low'),
-      proposal('review', 'date_operative', 'proposed', 'review'),
-      proposal('high', 'ssn', 'proposed', 'high'),
-    ])
-    expect(ordered.map((p) => p.id)).toEqual(['review', 'low', 'high', 'medium', 'accepted'])
+function at(id: string, page: number, x0: number, y0: number, confidence = 1, status: Proposal['status'] = 'proposed'): Proposal {
+  return {
+    id, status, replacement: null,
+    boxes: [{ page, x0, y0, x1: x0 + 40, y1: y0 + 10 }],
+    span: { start: 0, end: 1, text: id, category: 'person', confidence, sources: ['regex'], sensitivity: 'medium' },
+  }
+}
+
+describe('reviewSequence', () => {
+  it('walks a two-column page line by line across both columns', () => {
+    // Left (KO) column at x=50, right (EN) at x=320. Right lines sit 1–2pt lower.
+    const rows = reviewSequence([
+      at('ko-1', 0, 50, 100), at('ko-2', 0, 50, 140), at('ko-3', 0, 50, 180),
+      at('en-1', 0, 320, 101), at('en-2', 0, 320, 142), at('en-3', 0, 320, 181),
+      at('next-page', 1, 50, 20),
+    ], 'reading')
+    expect(rows.map((d) => d.proposal.id)).toEqual(
+      ['ko-1', 'en-1', 'ko-2', 'en-2', 'ko-3', 'en-3', 'next-page'],
+    )
+  })
+
+  it('does not move a row when its status changes', () => {
+    const before = [at('a', 0, 50, 100), at('b', 0, 50, 200, 1, 'proposed')]
+    const after = [at('a', 0, 50, 100, 1, 'accepted'), at('b', 0, 50, 200)]
+    expect(reviewSequence(before, 'reading').map((d) => d.proposal.id))
+      .toEqual(reviewSequence(after, 'reading').map((d) => d.proposal.id))
+  })
+
+  it('confidence order puts the most certain first and keeps page order on ties', () => {
+    const rows = reviewSequence([
+      at('weak', 0, 50, 100, 0.6), at('sure-low', 0, 50, 300, 0.99),
+      at('sure-high', 0, 50, 200, 0.99), at('mid', 0, 50, 50, 0.85),
+    ], 'confidence')
+    expect(rows.map((d) => d.proposal.id)).toEqual(['sure-high', 'sure-low', 'mid', 'weak'])
+  })
+})
+
+describe('auto picks', () => {
+  it('counts a kept and an undone auto pick once each, then forgets them', async () => {
+    const a = at('a', 0, 0, 0, 1, 'accepted')
+    const b = at('b', 0, 0, 50, 1, 'accepted')
+    useStore.setState({
+      docId: 'doc', proposals: [a, b], autoAccepted: ['a', 'b'], autoStats: { kept: 0, undone: 0 },
+    })
+    const patch = vi.spyOn(api, 'patchProposal').mockResolvedValue({ ...b, status: 'rejected' })
+    await useStore.getState().setStatusForName('a', 'accepted')
+    expect(patch).not.toHaveBeenCalled()
+    await useStore.getState().setStatusForName('b', 'rejected')
+    const s = useStore.getState()
+    expect(s.autoAccepted).toEqual([])
+    expect(s.autoStats).toEqual({ kept: 1, undone: 1 })
   })
 })
 

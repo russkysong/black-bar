@@ -58,7 +58,6 @@ it('tells office exports to prefer the PDF over the censored office file', () =>
 
 it('carries no verify-the-output warning (no-disclaimer rule)', () => {
   const html = renderToStaticMarkup(<ExportPanel />).toLowerCase()
-  expect(html).toContain('export checks accepted redactions.')
   expect(html).not.toContain('may have missed')
   expect(html).not.toContain('review the whole document')
 })
@@ -173,4 +172,30 @@ it('surfaces unresolved OCR pages before the first Export with separate review a
   expect(html).toContain('I accept residual OCR risk')
   expect(html).toContain('Export with scan risk')
   expect(html).toContain('disabled')
+})
+
+it('sums review state in one line and puts the style on the button', () => {
+  useStore.setState({
+    meta: {
+      id: 'letter', filename: 'letter.docx', page_count: 1, page_sizes: [[612, 792]],
+      sha256: '0'.repeat(64), scanned_pages: [], kind: 'docx',
+    },
+    detection: { status: 'done', done_chunks: 0, total_chunks: 0, warnings: [], error: null },
+    exportMode: 'box',
+    proposals: [
+      { id: 'a', status: 'accepted', boxes: [], replacement: null,
+        span: { start: 0, end: 4, text: 'Acme', category: 'org', confidence: 0.9, sources: ['ner'], sensitivity: 'medium' } },
+      { id: 'b', status: 'proposed', boxes: [], replacement: null,
+        span: { start: 5, end: 9, text: 'Bolt', category: 'org', confidence: 0.9, sources: ['ner'], sensitivity: 'medium' } },
+    ],
+  })
+  const html = renderToStaticMarkup(<ExportPanel />)
+  expect(html).toContain('2 findings · 1 accepted ·')
+  expect(html).toContain('>1 open<')
+  expect(html).toContain('Export 1 redaction · Black out')
+  expect(html).toContain('Export with 1 open change')
+  expect(html).not.toContain('Detection complete')
+  expect(html).not.toContain('No image-only pages')
+  expect(html).not.toContain('Style:')
+  expect(html).not.toContain('Prefer the PDF proof for sharing')
 })

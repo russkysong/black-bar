@@ -6,7 +6,7 @@ import { TopBar } from './components/TopBar'
 import { UploadScreen } from './components/UploadScreen'
 import { PdfViewer } from './components/viewer/PdfViewer'
 import { WarningsBar } from './components/WarningsBar'
-import { orderProposalsForReview, useStore } from './state/store'
+import { reviewSequence, useStore } from './state/store'
 
 export default function App() {
   const view = useStore((s) => s.view)
@@ -37,13 +37,17 @@ export default function App() {
       if (target.isContentEditable) return
 
       const {
-        selectedId, proposals, removeProposal, setStatusForName, scrollTo,
+        selectedId, proposals, removeProposal, setStatusForName, scrollTo, reviewOrder,
       } = useStore.getState()
-      const ordered = orderProposalsForReview(proposals)
+      // Same rows, same order as the sidebar shows.
+      const rows = reviewSequence(proposals, reviewOrder)
+      const ordered = rows.map((d) => d.proposal)
       if (ordered.length === 0) return
 
       const key = e.key
-      const idx = selectedId ? ordered.findIndex((p) => p.id === selectedId) : -1
+      const idx = selectedId
+        ? rows.findIndex((d) => d.occurrences.some((p) => p.id === selectedId))
+        : -1
 
       if (key === 'j' || key === 'ArrowDown') {
         e.preventDefault()

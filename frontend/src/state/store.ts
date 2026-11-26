@@ -8,6 +8,33 @@ import type {
 
 const POLL_MS = 750
 
+export type ReviewOrder = 'reading' | 'confidence' | 'type'
+export interface AutoStats { kept: number; undone: number }
+
+const ORDER_KEY = 'blackbar.reviewOrder'
+const AUTO_STATS_KEY = 'blackbar.autoStats'
+const autoKey = (docId: string) => `blackbar.auto.${docId}`
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+function writeJson(key: string, value: unknown) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    /* storage full or blocked — tally is best-effort */
+  }
+}
+function initialOrder(): ReviewOrder {
+  const v = readJson<string>(ORDER_KEY, 'reading')
+  return v === 'confidence' || v === 'type' ? v : 'reading'
+}
+
 export interface AppState {
   view: 'upload' | 'review'
   docId: string | null
@@ -60,6 +87,14 @@ export interface AppState {
   // fall back to a single update.
   setStatusForName: (id: string, status: ProposalStatus) => Promise<void>
   setStatusBulk: (ids: string[], status: ProposalStatus) => Promise<void>
+  /** How the sidebar and j/k walk the list. Persists across documents. */
+  reviewOrder: ReviewOrder
+  setReviewOrder: (order: ReviewOrder) => void
+  /** Ids the app accepted on its own after detection that the user has not
+   * looked at yet. Leaves this list once the user accepts, rejects or resets. */
+  autoAccepted: string[]
+  /** Running tally on this machine: auto picks the user checked and kept vs undid. */
+  autoStats: AutoStats
   updateBoxes: (id: string, boxes: RedactionBox[]) => Promise<void>
   removeProposal: (id: string) => Promise<void>
   addBox: (box: RedactionBox) => Promise<void>
@@ -98,6 +133,49 @@ export const useStore = create<AppState>((set, get) => {
     void get().refreshStyleLabels()
   }
 
+  // The user touched these ids. Any that were auto-accepted now count as
+  // checked: kept if accepted, undone otherwise. Counted once per distinct
+  // text so a name on 12 pages is one pick, not 12.
+  const noteReviewed = (ids: string[], status: ProposalStatus) => {
+    const { autoAccepted, docId, proposals } = get()
+    if (autoAccepted.length === 0) return
+    const touched = new Set(ids.filter((id) => autoAccepted.includes(id)))
+    if (touched.size === 0) return
+    const picks = new Set(
+      proposals.filter((p) => touched.has(p.id)).map((p) => p.span?.text ?? p.id),
+    )
+    const prev = get().autoStats
+    const autoStats = status === 'accepted'
+      ? { ...prev, kept: prev.kept + picks.size }
+      : { ...prev, undone: prev.undone + picks.size }
+    const remaining = autoAccepted.filter((id) => !touched.has(id))
+    set({ autoAccepted: remaining, autoStats })
+    writeJson(AUTO_STATS_KEY, autoStats)
+    if (docId) writeJson(autoKey(docId), remaining)
+  }
+
+  // Server write for a status change on many ids, with optimistic update.
+  // Does not count as the user reviewing anything (the auto pass uses it).
+  const applyStatusBulk = async (ids: string[], status: ProposalStatus) => {
+    const { docId } = get()
+    if (!docId || ids.length === 0) return
+    beginReviewChange()
+    set((s) => ({
+      previewStale: true,
+      proposals: s.proposals.map((p) => (ids.includes(p.id) ? { ...p, status } : p)),
+    }))
+    try {
+      const { proposals } = await api.patchProposalsBulk(docId, ids, status)
+      set({ proposals, previewStale: true })
+      await get().refreshStyleLabels()
+    } catch (e) {
+      fail(e)
+      await refreshProposals()
+    } finally {
+      endReviewChange()
+    }
+  }
+
   const fail = (e: unknown) =>
     set({
       error: userFacingApiError(e instanceof Error ? e.message : String(e)),
@@ -124,6 +202,14 @@ export const useStore = create<AppState>((set, get) => {
     officeDrawAttempt: 0,
     detectionStartedAt: null,
     detectionEstimateSec: null,
+    reviewOrder: initialOrder(),
+    autoAccepted: [],
+    autoStats: readJson<AutoStats>(AUTO_STATS_KEY, { kept: 0, undone: 0 }),
+
+    setReviewOrder: (order) => {
+      writeJson(ORDER_KEY, order)
+      set({ reviewOrder: order })
+    },
 
     clearError: () => set({ error: null, exportRefusal: null }),
     clearNotice: () => set({ notice: null }),
@@ -173,6 +259,7 @@ export const useStore = create<AppState>((set, get) => {
           },
           proposals: [],
           selectedId: null,
+          autoAccepted: [],
           previewUrl: null,
           previewStale: true,
           exportInfo: null,
@@ -200,6 +287,9 @@ export const useStore = create<AppState>((set, get) => {
           detection: doc.detection,
           proposals,
           selectedId: null,
+          autoAccepted: readJson<string[]>(autoKey(docId), []).filter((id) =>
+            proposals.some((p) => p.id === id && p.status === 'accepted'),
+          ),
           previewUrl: null,
           previewStale: true,
           exportInfo: null,
@@ -219,6 +309,7 @@ export const useStore = create<AppState>((set, get) => {
       stopPolling()
       const { docId } = get()
       if (docId) {
+        try { window.localStorage.removeItem(autoKey(docId)) } catch { /* ignore */ }
         try {
           await api.deleteDocument(docId)
         } catch {
@@ -233,6 +324,7 @@ export const useStore = create<AppState>((set, get) => {
         detection: null,
         proposals: [],
         selectedId: null,
+        autoAccepted: [],
         scrollTarget: null,
         previewUrl: null,
         previewStale: true,
@@ -386,7 +478,7 @@ export const useStore = create<AppState>((set, get) => {
                   api.getDocument(docId),
                   api.proposals(docId),
                 ])
-                const firstProposal = orderProposalsForReview(result.proposals)[0]
+                const firstProposal = reviewSequence(result.proposals, get().reviewOrder)[0]?.proposal
                 set({
                   meta: doc.meta,
                   detection: doc.detection,
@@ -400,7 +492,11 @@ export const useStore = create<AppState>((set, get) => {
                 // for weak/review-tier leftovers, not constant clicking.
                 const autoIds = bulkAcceptable(result.proposals).map((p) => p.id)
                 if (autoIds.length > 0) {
-                  void get().setStatusBulk(autoIds, 'accepted')
+                  // Mark them as the app's picks, not the user's, so the list
+                  // can show which still need a look.
+                  set({ autoAccepted: autoIds })
+                  writeJson(autoKey(docId), autoIds)
+                  void applyStatusBulk(autoIds, 'accepted')
                 }
               }
               set({
@@ -442,6 +538,8 @@ export const useStore = create<AppState>((set, get) => {
     setStatus: async (id, status) => {
       const { docId } = get()
       if (!docId) return
+      noteReviewed([id], status)
+      if (get().proposals.find((p) => p.id === id)?.status === status) return
       beginReviewChange()
       // Optimistic update; server is authoritative on failure.
       set((s) => ({
@@ -468,23 +566,11 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     setStatusBulk: async (ids, status) => {
-      const { docId } = get()
-      if (!docId || ids.length === 0) return
-      beginReviewChange()
-      set((s) => ({
-        previewStale: true,
-        proposals: s.proposals.map((p) => (ids.includes(p.id) ? { ...p, status } : p)),
-      }))
-      try {
-        const { proposals } = await api.patchProposalsBulk(docId, ids, status)
-        set({ proposals, previewStale: true })
-        await get().refreshStyleLabels()
-      } catch (e) {
-        fail(e)
-        await refreshProposals()
-      } finally {
-        endReviewChange()
-      }
+      noteReviewed(ids, status)
+      const changed = get().proposals
+        .filter((p) => ids.includes(p.id) && p.status !== status)
+        .map((p) => p.id)
+      return applyStatusBulk(changed, status)
     },
 
     updateBoxes: async (id, boxes) => {
@@ -676,17 +762,75 @@ export function groupProposalsForDisplay(proposals: Proposal[]): DisplayProposal
   }))
 }
 
-const STATUS_RANK: Record<ProposalStatus, number> = { proposed: 0, accepted: 1, rejected: 2 }
-const SENSITIVITY_RANK: Record<string, number> = { review: 0, low: 1, high: 2, medium: 3 }
+/** Where a proposal first appears: page, then vertical centre, then left edge. */
+interface Anchor { page: number; y: number; x: number; h: number; start: number; boxed: boolean }
 
-export function orderProposalsForReview(proposals: Proposal[]): Proposal[] {
-  return [...proposals].sort((a, b) => (
-    STATUS_RANK[a.status] - STATUS_RANK[b.status] ||
-    (SENSITIVITY_RANK[a.span?.sensitivity ?? 'medium'] ?? 3) -
-      (SENSITIVITY_RANK[b.span?.sensitivity ?? 'medium'] ?? 3) ||
-    (a.span?.confidence ?? 1) - (b.span?.confidence ?? 1) ||
-    (a.boxes[0]?.page ?? 0) - (b.boxes[0]?.page ?? 0) ||
-    (a.span?.start ?? 0) - (b.span?.start ?? 0)
+function anchorOf(occurrences: Proposal[]): Anchor {
+  let best: Anchor | null = null
+  for (const p of occurrences) {
+    for (const b of p.boxes) {
+      const a = {
+        page: b.page, y: (b.y0 + b.y1) / 2, x: b.x0, h: Math.abs(b.y1 - b.y0),
+        start: p.span?.start ?? 0, boxed: true,
+      }
+      if (!best || a.page < best.page || (a.page === best.page && a.y < best.y)) best = a
+    }
+  }
+  if (best) return best
+  const start = Math.min(...occurrences.map((p) => p.span?.start ?? 0))
+  return { page: Number.MAX_SAFE_INTEGER, y: 0, x: 0, h: 0, start, boxed: false }
+}
+
+/**
+ * Reading order: top to bottom on each page. Items on the same line (within
+ * about half a line height) go left to right, so a two-column bilingual page
+ * is walked across both columns together instead of one column then the other.
+ */
+export function sortReadingOrder<T>(items: T[], occurrencesOf: (item: T) => Proposal[]): T[] {
+  const keyed = items.map((item) => ({ item, a: anchorOf(occurrencesOf(item)) }))
+  keyed.sort((p, q) => p.a.page - q.a.page || p.a.y - q.a.y || p.a.start - q.a.start)
+  // Sweep into rows so tiny baseline differences between columns don't
+  // decide left vs right.
+  const rowOf = new Map<typeof keyed[number], number>()
+  let row = 0
+  let rowPage = -1
+  let rowY = -Infinity
+  let rowTol = 0
+  for (const k of keyed) {
+    if (!k.a.boxed) { rowOf.set(k, ++row); continue }
+    if (k.a.page !== rowPage || k.a.y - rowY > rowTol) {
+      row += 1
+      rowPage = k.a.page
+      rowY = k.a.y
+      rowTol = Math.max(3, k.a.h * 0.5)
+    }
+    rowOf.set(k, row)
+  }
+  keyed.sort((p, q) => (
+    rowOf.get(p)! - rowOf.get(q)! || p.a.x - q.a.x || p.a.start - q.a.start
+  ))
+  return keyed.map((k) => k.item)
+}
+
+const SENSITIVITY_RANK: Record<string, number> = { high: 0, medium: 1, low: 2, review: 3 }
+
+/** Deduped review rows in the chosen order. j/k and the sidebar both use this. */
+export function reviewSequence(proposals: Proposal[], order: ReviewOrder): DisplayProposal[] {
+  const reading = sortReadingOrder(
+    groupProposalsForDisplay(proposals),
+    (d) => d.occurrences,
+  )
+  if (order === 'reading') return reading
+  if (order === 'type') {
+    return [...groupByCategory(reading.map((d) => d.proposal)).keys()].flatMap((category) =>
+      reading.filter((d) => (d.proposal.span?.category ?? 'manual') === category),
+    )
+  }
+  // Most certain first; ties keep reading order (sort is stable).
+  return [...reading].sort((a, b) => (
+    (b.proposal.span?.confidence ?? 1) - (a.proposal.span?.confidence ?? 1) ||
+    (SENSITIVITY_RANK[a.proposal.span?.sensitivity ?? 'medium'] ?? 1) -
+      (SENSITIVITY_RANK[b.proposal.span?.sensitivity ?? 'medium'] ?? 1)
   ))
 }
 

@@ -36,6 +36,10 @@ dev = [
 proof = [
     "dxpdf>=0.6",
 ]
+# Binary Hangul .hwp -> .hwpx without LibreOffice (MIT OR Apache-2.0).
+hwp = [
+    "hwpforge>=0.20,<1",
+]
 ocr-paddle = [
     "paddleocr>=3.0,<4",
     "onnxruntime>=1.16",

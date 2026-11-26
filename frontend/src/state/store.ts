@@ -235,7 +235,8 @@ export const useStore = create<AppState>((set, get) => {
     uploadDocument: async (file) => {
       // Legacy formats need LibreOffice to convert. When it cannot run here,
       // say which format it is and how to convert it instead of uploading.
-      const legacy = get().config?.tools?.libreoffice === false ? legacyFormatMessage(file.name) : null
+      const tools = get().config?.tools
+      const legacy = tools && tools.libreoffice === false ? legacyFormatMessage(file.name, tools) : null
       if (legacy) {
         set({ error: legacy, notice: null })
         return

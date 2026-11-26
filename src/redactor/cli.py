@@ -350,18 +350,22 @@ def _redact(args) -> int:
         print(f"no such file: {input_path}", file=sys.stderr)
         return 1
     suffix = input_path.suffix.lower().lstrip(".")
+    from redactor.hwpx.from_hwp import hwp_converter_available
+
+    hwp_native = suffix == "hwp" and hwp_converter_available()
     # The effective kind (used for the censored output filename) normalizes
-    # aliases: .doc/.hwp -> docx (converted on load), .htm -> html, .markdown -> md.
+    # aliases: .doc/.hwp -> docx (converted on load; .hwp -> hwpx with
+    # hwpforge), .htm -> html, .markdown -> md.
     office_kind = {
         "doc": "docx",
-        "hwp": "docx",
+        "hwp": "hwpx" if hwp_native else "docx",
         "htm": "html",
         "markdown": "md",
     }.get(suffix, suffix)
     is_office = suffix in (
         "doc", "docx", "hwp", "hwpx", "pptx", "xlsx", "html", "htm", "md", "markdown",
     )
-    needs_libreoffice = suffix in ("doc", "hwp")
+    needs_libreoffice = suffix == "doc" or (suffix == "hwp" and not hwp_native)
     if needs_libreoffice:
         from redactor.office.convert import soffice_status
 

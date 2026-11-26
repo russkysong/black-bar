@@ -144,6 +144,19 @@ class HwpxDocument:
         }
 
 
+def _private_use(ch: str) -> bool:
+    cp = ord(ch)
+    return 0xE000 <= cp <= 0xF8FF or cp >= 0xF0000
+
+
+def proof_safe_text(text: str) -> str:
+    """Show Hangul's private-use symbols (checkboxes, custom bullets) as
+    visible codes; no PDF font draws them, so they would vanish silently."""
+    if not any(_private_use(ch) for ch in text):
+        return text
+    return "".join(f"[U+{ord(ch):04X}]" if _private_use(ch) else ch for ch in text)
+
+
 def read_hwpx_text(path: str | Path) -> str:
     return HwpxDocument(path).text
 

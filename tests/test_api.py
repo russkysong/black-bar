@@ -227,7 +227,10 @@ def test_legacy_upload_reports_conversion_preflight(client, monkeypatch):
 def test_hwp_upload_names_hangul_and_conversion(client, monkeypatch):
     import redactor.office.convert as convert
 
+    from redactor.hwpx import from_hwp
+
     monkeypatch.setattr(convert, "soffice_status", lambda *a, **k: (False, "blocked"))
+    monkeypatch.setattr(from_hwp, "hwp_converter_available", lambda: False)
     resp = client.post(
         "/api/v1/documents",
         files={"file": ("계약서.hwp", io.BytesIO(b"\xd0\xcf\x11\xe0" + b"\x00" * 32), "application/x-hwp")},

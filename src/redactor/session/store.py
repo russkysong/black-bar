@@ -185,10 +185,22 @@ class SessionStore:
             content = _image_to_pdf_bytes(content, ext)
             ext = "pdf"
 
-        # Legacy .doc / Hangul .hwp have no native reader; convert to .docx
-        # via LibreOffice up front, then treat like an uploaded .docx. The
-        # original upload's sha256 is still recorded for the audit trail.
+        # Binary Hangul .hwp converts to .hwpx with hwpforge when installed,
+        # then follows the native HWPX path (censored .hwpx + layout proof).
         doc_sha = None
+        if ext == "hwp":
+            from redactor.hwpx.from_hwp import convert_hwp_to_hwpx, hwp_converter_available
+
+            if hwp_converter_available():
+                import hashlib
+
+                doc_sha = hashlib.sha256(content).hexdigest()
+                content = convert_hwp_to_hwpx(content)
+                ext = "hwpx"
+
+        # Legacy .doc (and .hwp without hwpforge) have no native reader;
+        # convert to .docx via LibreOffice up front, then treat like an
+        # uploaded .docx. The original upload's sha256 is still recorded.
         if ext in ("doc", "hwp"):
             import hashlib
             import tempfile

@@ -50,6 +50,8 @@ it('names legacy formats and how to convert them', () => {
   expect(legacyFormatMessage('계약서.hwp')).toMatch(/\.hwpx/)
   expect(legacyFormatMessage('계약서.hwp')).toMatch(/Hangul/)
   expect(legacyFormatMessage('a.hwpx')).toBeNull()
+  expect(legacyFormatMessage('계약서.hwp', { hwp: true })).toBeNull()
+  expect(legacyFormatMessage('a.doc', { hwp: true })).toMatch(/Word/)
   expect(legacyFormatMessage('a.docx')).toBeNull()
   expect(legacyFormatMessage('doc')).toBeNull()
 })

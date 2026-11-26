@@ -23,18 +23,22 @@ export function environmentSummary(
         : 'legacy conversion unavailable',
   )
 
+  // hwpforge opens .hwp natively; then only .doc depends on LibreOffice.
+  const legacy = tools.hwp ? 'older Word files (.doc)' : 'older Word/Hangul files (.doc / .hwp)'
+  const legacyExts = tools.hwp ? '.doc' : '.doc / .hwp'
   const detail: string[] = []
+  if (tools.hwp) detail.push('Hangul .hwp files open without LibreOffice')
   if (loReady) {
-    detail.push('LibreOffice ready for .doc / .hwp')
+    detail.push(`LibreOffice ready for ${legacyExts}`)
   } else if (loGuarded) {
     detail.push(
       'LibreOffice is installed but turned off, so macOS does not show "soffice quit unexpectedly" dialogs. ' +
-        'Save older Word/Hangul files (.doc / .hwp) as .docx, .hwpx or PDF before upload. ' +
+        `Save ${legacy} as .docx, .hwpx or PDF before upload. ` +
         'To turn it on anyway, set REDACTOR_PROOF_APP_CONVERTERS=true and restart the app.',
     )
   } else {
     detail.push(
-      'LibreOffice missing — save older Word/Hangul files (.doc / .hwp) as .docx, .hwpx or PDF before upload. ' +
+      `LibreOffice missing — save ${legacy} as .docx, .hwpx or PDF before upload. ` +
         'Run `redactor doctor` to verify, then restart the app.',
     )
   }

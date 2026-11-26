@@ -6,10 +6,12 @@ const LEGACY_FORMATS: Record<string, { kind: string; app: string; targets: strin
 }
 
 /** Plain steps for a legacy file this machine cannot convert; null for other files. */
-export function legacyFormatMessage(fileName: string): string | null {
+export function legacyFormatMessage(fileName: string, tools: Record<string, boolean> = {}): string | null {
   const ext = fileName.toLowerCase().split('.').pop() ?? ''
   const format = LEGACY_FORMATS[ext]
   if (!format || !fileName.includes('.')) return null
+  // hwpforge opens .hwp without LibreOffice.
+  if (ext === 'hwp' && tools.hwp) return null
   return (
     `“${fileName}” is ${format.kind}. Black-Bar cannot open this format on this machine. ` +
     `Open it in ${format.app}, choose File → Save As, pick ${format.targets}, then choose the new file here.`

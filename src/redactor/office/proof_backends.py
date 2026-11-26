@@ -461,15 +461,25 @@ def _require_hwpx_text_in_proof(source: Path, dest: Path) -> None:
     """Every HWPX paragraph must appear in the proof (cells, notes, memos too).
 
     Whitespace is ignored on both sides: Korean lines wrap mid-word in a PDF.
+    NFKC on both sides: fonts map compatibility jamo (the Hangul middle dot
+    U+318D) to their conjoining form in the text layer. Private-use symbols
+    are drawn as [U+XXXX] codes, so they are expected in that form.
     """
     if source.suffix.lower() != ".hwpx":
         return
-    from redactor.hwpx.document import read_hwpx_text
+    import unicodedata
+
+    from redactor.hwpx.document import proof_safe_text, read_hwpx_text
     import fitz
 
+    def compact(text: str) -> str:
+        return "".join(unicodedata.normalize("NFKC", text).split())
+
     with fitz.open(dest) as doc:
-        proof = "".join("".join(page.get_text() for page in doc).split())
-    needed = Counter(c for line in read_hwpx_text(source).splitlines() if (c := "".join(line.split())))
+        proof = compact("".join(page.get_text() for page in doc))
+    needed = Counter(
+        c for line in proof_safe_text(read_hwpx_text(source)).splitlines() if (c := compact(line))
+    )
     if any(proof.count(text) < count for text, count in needed.items()):
         raise convert_mod.ConversionError("proof omitted source text")
 

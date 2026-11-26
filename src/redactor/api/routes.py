@@ -130,9 +130,11 @@ async def upload_document(request: Request, file: UploadFile) -> DocumentRespons
     # Legacy formats have no native reader. Zip Office / HTML / Markdown write a
     # native text PDF when LibreOffice cannot run.
     if name.endswith((".doc", ".hwp")):
+        from redactor.hwpx.from_hwp import hwp_converter_available
         from redactor.office.convert import soffice_status
 
         ok, _diagnostic = soffice_status(for_proofs=False)
+        ok = ok or (name.endswith(".hwp") and hwp_converter_available())
         if not ok:
             # `redactor doctor` reports the technical reason; the upload says
             # what the file is and how to convert it.
@@ -149,8 +151,17 @@ async def upload_document(request: Request, file: UploadFile) -> DocumentRespons
                 f"pick {targets}, then choose the new file here.",
             )
     store = _store(request)
+    from redactor.hwpx.from_hwp import HwpConversionError
+
     try:
         doc_id = store.create_document(file.filename, content)
+    except HwpConversionError as exc:
+        raise HTTPException(
+            422,
+            f"\u201c{file.filename}\u201d could not be opened in full: {exc}. "
+            "Open it in Hancom Office (Hangul), choose File \u2192 Save As, pick .hwpx, "
+            "then choose the new file here.",
+        ) from exc
     except ConversionError as exc:
         from redactor.api.errors import http_error
 
@@ -714,6 +725,12 @@ def get_legend(request: Request, doc_id: str) -> StreamingResponse:
 # --- config --------------------------------------------------------------------
 
 
+def _hwp_converter_ready() -> bool:
+    from redactor.hwpx.from_hwp import hwp_converter_available
+
+    return hwp_converter_available()
+
+
 @router.get("/config", response_model=ConfigResponse)
 def get_config() -> ConfigResponse:
     from redactor.ocr.paddle import paddle_available
@@ -721,6 +738,7 @@ def get_config() -> ConfigResponse:
     return ConfigResponse(
         tools={
             "libreoffice": soffice_status()[0],
+            "hwp": _hwp_converter_ready(),
             "libreoffice_crash_guard": soffice_held_by_crash_guard(),
             "tesseract": tesseract_available(),
             "paddleocr": paddle_available(),

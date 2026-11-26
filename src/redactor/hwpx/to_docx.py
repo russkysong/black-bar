@@ -28,6 +28,7 @@ from redactor.hwpx.document import (
     _local,
     manifest_items,
     paragraph_segments,
+    proof_safe_text,
     section_parts,
 )
 
@@ -144,7 +145,7 @@ class _Converter:
                     sub = etree.Element(_hp("p"))
                     r = etree.SubElement(sub, _RUN)
                     r.append(_copy_t(child))
-                    text = "".join(s.text for s in paragraph_segments(sub))
+                    text = proof_safe_text("".join(s.text for s in paragraph_segments(sub)))
                     if text:
                         self._styled_run(out, text, style)
                 elif local == "secPr":

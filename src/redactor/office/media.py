@@ -57,7 +57,12 @@ def list_unrendered_visuals(path: str | Path) -> list[str]:
     """Embedded images/charts a text-only native proof cannot draw.
 
     Discovery is by OPC image/chart relationships, not ZIP folder names.
+    HWPX packages list their pictures in the content.hpf manifest instead.
     """
+    if Path(path).suffix.lower() == ".hwpx":
+        from redactor.hwpx.document import list_visuals
+
+        return list_visuals(path)
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
         zip_names = {name.replace("\\", "/") for name in names if not name.endswith("/")}

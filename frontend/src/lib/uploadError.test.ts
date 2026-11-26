@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { userFacingApiError } from './uploadError'
+import { legacyFormatMessage, userFacingApiError } from './uploadError'
 
 it('does not show native-backend jargon for omitted embedded visuals', () => {
   const raw =
@@ -40,4 +40,16 @@ it('does not show backend jargon when a native HTML proof drops source text', ()
   expect(text).toMatch(/PDF proof/i)
   expect(text).not.toMatch(/omitted source text/i)
   expect(text).not.toMatch(/backend/i)
+})
+
+it('names legacy formats and how to convert them', () => {
+  const doc = legacyFormatMessage('Contract.DOC')
+  expect(doc).toMatch(/\.doc\)/)
+  expect(doc).toMatch(/Word/)
+  expect(doc).toMatch(/\.docx or PDF/)
+  expect(legacyFormatMessage('계약서.hwp')).toMatch(/\.hwpx/)
+  expect(legacyFormatMessage('계약서.hwp')).toMatch(/Hangul/)
+  expect(legacyFormatMessage('a.hwpx')).toBeNull()
+  expect(legacyFormatMessage('a.docx')).toBeNull()
+  expect(legacyFormatMessage('doc')).toBeNull()
 })

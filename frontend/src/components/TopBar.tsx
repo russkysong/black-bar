@@ -18,10 +18,10 @@ export function environmentSummary(
 
   const detail: string[] = []
   if (loReady) {
-    detail.push('LibreOffice ready for .doc / .hwp / .hwpx')
+    detail.push('LibreOffice ready for .doc / .hwp')
   } else {
     detail.push(
-      'LibreOffice missing — save legacy Word/HWP as .docx or PDF before upload. ' +
+      'LibreOffice missing — save older Word/Hangul files (.doc / .hwp) as .docx, .hwpx or PDF before upload. ' +
         'Run `redactor doctor` to verify, then restart the app.',
     )
   }

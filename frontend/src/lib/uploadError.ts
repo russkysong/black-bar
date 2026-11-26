@@ -1,5 +1,21 @@
 /** Counsel-facing API errors. Keep backend leak/completeness strings in tests; do not show them here. */
 
+const LEGACY_FORMATS: Record<string, { kind: string; app: string; targets: string }> = {
+  doc: { kind: 'an older Word file (.doc)', app: 'Word', targets: '.docx or PDF' },
+  hwp: { kind: 'an older Hangul file (.hwp)', app: 'Hancom Office (Hangul)', targets: '.hwpx, .docx or PDF' },
+}
+
+/** Plain steps for a legacy file this machine cannot convert; null for other files. */
+export function legacyFormatMessage(fileName: string): string | null {
+  const ext = fileName.toLowerCase().split('.').pop() ?? ''
+  const format = LEGACY_FORMATS[ext]
+  if (!format || !fileName.includes('.')) return null
+  return (
+    `“${fileName}” is ${format.kind}. Black-Bar cannot open this format on this machine. ` +
+    `Open it in ${format.app}, choose File → Save As, pick ${format.targets}, then choose the new file here.`
+  )
+}
+
 export function userFacingApiError(message: string): string {
   const lower = message.toLowerCase()
   if (lower.includes('embedded visual')) {

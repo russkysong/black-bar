@@ -218,11 +218,11 @@ def _doctor() -> int:
             "LibreOffice",
             False,
             lo_ok,
-            "ready for reader-faithful proofs and .doc/.hwp/.hwpx"
+            "ready for reader-faithful proofs and .doc/.hwp"
             if lo_ok
             else (
                 (diagnostic or "missing")
-                + " (.docx/.pptx/.xlsx/.html/.md still work; needed for .doc/.hwp/.hwpx)"
+                + " (.docx/.pptx/.xlsx/.hwpx/.html/.md still work; needed for .doc/.hwp)"
             ),
         )
     )
@@ -335,18 +335,17 @@ def _redact(args) -> int:
         return 1
     suffix = input_path.suffix.lower().lstrip(".")
     # The effective kind (used for the censored output filename) normalizes
-    # aliases: .doc/.hwp/.hwpx -> docx (converted on load), .htm -> html, .markdown -> md.
+    # aliases: .doc/.hwp -> docx (converted on load), .htm -> html, .markdown -> md.
     office_kind = {
         "doc": "docx",
         "hwp": "docx",
-        "hwpx": "docx",
         "htm": "html",
         "markdown": "md",
     }.get(suffix, suffix)
     is_office = suffix in (
         "doc", "docx", "hwp", "hwpx", "pptx", "xlsx", "html", "htm", "md", "markdown",
     )
-    needs_libreoffice = suffix in ("doc", "hwp", "hwpx")
+    needs_libreoffice = suffix in ("doc", "hwp")
     if needs_libreoffice:
         from redactor.office.convert import soffice_status
 

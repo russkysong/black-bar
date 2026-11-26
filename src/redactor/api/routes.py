@@ -105,11 +105,11 @@ async def upload_document(request: Request, file: UploadFile) -> DocumentRespons
     from redactor.session.store import IMAGE_EXTS
 
     name = (file.filename or "").lower()
-    office_exts = tuple(f".{k}" for k in ("docx", "pptx", "xlsx"))
+    office_exts = tuple(f".{k}" for k in ("docx", "pptx", "xlsx", "hwpx"))
     text_exts = (".html", ".htm", ".md", ".markdown")
     image_exts = tuple(f".{k}" for k in IMAGE_EXTS)
     if not name.endswith(
-        (".pdf", ".doc", ".hwp", ".hwpx") + office_exts + text_exts + image_exts
+        (".pdf", ".doc", ".hwp") + office_exts + text_exts + image_exts
     ):
         raise HTTPException(
             400,
@@ -125,18 +125,24 @@ async def upload_document(request: Request, file: UploadFile) -> DocumentRespons
         raise HTTPException(400, "file does not look like a legacy .doc")
     # Legacy formats have no native reader. Zip Office / HTML / Markdown write a
     # native text PDF when LibreOffice cannot run.
-    if name.endswith((".doc", ".hwp", ".hwpx")):
+    if name.endswith((".doc", ".hwp")):
         from redactor.office.convert import soffice_status
 
-        ok, diagnostic = soffice_status(for_proofs=False)
+        ok, _diagnostic = soffice_status(for_proofs=False)
         if not ok:
+            # `redactor doctor` reports the technical reason; the upload says
+            # what the file is and how to convert it.
+            if name.endswith(".doc"):
+                kind, app, targets = "an older Word file (.doc)", "Word", ".docx or PDF"
+            else:
+                kind, app, targets = (
+                    "an older Hangul file (.hwp)", "Hancom Office (Hangul)", ".hwpx, .docx or PDF"
+                )
             raise HTTPException(
                 422,
-                diagnostic
-                or (
-                    "This format needs LibreOffice for conversion and the "
-                    "mandatory redacted PDF proof."
-                ),
+                f"\u201c{file.filename}\u201d is {kind}. Black-Bar cannot open this "
+                f"format on this machine. Open it in {app}, choose File \u2192 Save As, "
+                f"pick {targets}, then choose the new file here.",
             )
     store = _store(request)
     try:
@@ -564,6 +570,7 @@ _OFFICE_MEDIA = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "hwpx": "application/hwp+zip",
     "html": "text/html",
     "md": "text/markdown",
 }

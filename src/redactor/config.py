@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     pseudonyms_path: Path = Path.home() / ".config" / "blackbar" / "pseudonyms.json"
 
     # PDF proof chain. dxpdf first for DOCX (no LibreOffice.app). LibreOffice
-    # remains for PPTX/XLSX layout and .doc/.hwp/.hwpx. HTML/TeX engines then
+    # remains for PPTX/XLSX layout and .doc/.hwp. HWPX draws through dxpdf. HTML/TeX engines then
     # native text. Word is omitted: AppleScript timed out on macOS.
     # Override: REDACTOR_PROOF_BACKENDS=dxpdf,native
     proof_backends: Annotated[list[str], NoDecode] = Field(

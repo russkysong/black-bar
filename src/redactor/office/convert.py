@@ -67,6 +67,7 @@ _NATIVE_PROOF_KINDS = {
     ".docx": "docx",
     ".pptx": "pptx",
     ".xlsx": "xlsx",
+    ".hwpx": "hwpx",
     ".html": "html",
     ".htm": "html",
     ".md": "md",
@@ -406,7 +407,7 @@ def soffice_available() -> bool:
 def proof_available_for(suffix: str) -> bool:
     """True when convert_to_pdf has at least one backend for this suffix.
 
-    Native and dxpdf do not need LibreOffice. .doc/.hwp/.hwpx still do.
+    Native and dxpdf do not need LibreOffice. .doc/.hwp still do.
     """
     from redactor.office.proof_backends import iter_proof_backends
 
@@ -809,7 +810,7 @@ def write_native_proof_from_source(input_file: Path, output_pdf: Path) -> Path:
             f"Cannot build a native PDF proof for {Path(input_file).suffix}; "
             "LibreOffice is required for this format."
         )
-    if kind in ("docx", "pptx", "xlsx"):
+    if kind in ("docx", "pptx", "xlsx", "hwpx"):
         from redactor.office.media import list_unrendered_visuals
 
         visuals = list_unrendered_visuals(input_file)
@@ -828,7 +829,7 @@ def convert_to_pdf(input_file: Path, output_pdf: Path, timeout: float | None = N
 
     Tries every local-safe backend in order (dxpdf, LibreOffice, Chromium HTML,
     WeasyPrint, Pandoc+XeLaTeX/LuaLaTeX, optional Pages, native text). Spawn
-    backends are skipped inside a macOS sandbox. Legacy .doc / .hwp / .hwpx
+    backends are skipped inside a macOS sandbox. Legacy .doc / .hwp
     still need LibreOffice.
     """
     from redactor.office.proof_backends import convert_with_backends

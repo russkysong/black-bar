@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { api, ApiError } from '../api/client'
-import { userFacingApiError } from '../lib/uploadError'
+import { legacyFormatMessage, userFacingApiError } from '../lib/uploadError'
 import type {
   ConfigResponse, DetectionLevel, DetectionState, DocumentMeta, ExportMode,
   ExportRefusal, ExportResponse, Proposal, ProposalStatus, RedactionBox,
@@ -139,6 +139,13 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     uploadDocument: async (file) => {
+      // Legacy formats need LibreOffice to convert. When it cannot run here,
+      // say which format it is and how to convert it instead of uploading.
+      const legacy = get().config?.tools?.libreoffice === false ? legacyFormatMessage(file.name) : null
+      if (legacy) {
+        set({ error: legacy, notice: null })
+        return
+      }
       set({
         busy: 'Uploading…',
         error: null,

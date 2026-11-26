@@ -457,11 +457,29 @@ def _require_pptx_hidden_slides_in_proof(source: Path, dest: Path) -> None:
         raise convert_mod.ConversionError("proof omitted hidden slide text")
 
 
+def _require_hwpx_text_in_proof(source: Path, dest: Path) -> None:
+    """Every HWPX paragraph must appear in the proof (cells, notes, memos too).
+
+    Whitespace is ignored on both sides: Korean lines wrap mid-word in a PDF.
+    """
+    if source.suffix.lower() != ".hwpx":
+        return
+    from redactor.hwpx.document import read_hwpx_text
+    import fitz
+
+    with fitz.open(dest) as doc:
+        proof = "".join("".join(page.get_text() for page in doc).split())
+    needed = Counter(c for line in read_hwpx_text(source).splitlines() if (c := "".join(line.split())))
+    if any(proof.count(text) < count for text, count in needed.items()):
+        raise convert_mod.ConversionError("proof omitted source text")
+
+
 def _require_source_text_in_proof(source: Path, dest: Path) -> None:
     _require_docx_notes_in_proof(source, dest)
     _require_pptx_notes_in_proof(source, dest)
     _require_pptx_hidden_slides_in_proof(source, dest)
     _require_xlsx_cells_in_proof(source, dest)
+    _require_hwpx_text_in_proof(source, dest)
     suffix = source.suffix.lower()
     if suffix not in {".html", ".htm"}:
         return
@@ -683,7 +701,7 @@ class DxpdfBackend:
 
     def available(self, source: Path) -> bool:
         return (
-            source.suffix.lower() == ".docx"
+            source.suffix.lower() in (".docx", ".hwpx")
             and convert_mod._app_converter_allowed(sys.executable)
             and importlib.util.find_spec("dxpdf") is not None
         )
@@ -692,6 +710,21 @@ class DxpdfBackend:
         convert_mod._require_app_converter_allowed(sys.executable)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.unlink(missing_ok=True)
+        if source.suffix.lower() == ".hwpx":
+            # HWPX is laid out as a throwaway DOCX for drawing only; the
+            # source-text check below still runs against the HWPX itself.
+            from redactor.hwpx.to_docx import hwpx_to_docx
+
+            with tempfile.TemporaryDirectory(prefix="blackbar_hwpx_", dir=dest.parent) as tmp:
+                layout = hwpx_to_docx(source, Path(tmp) / "layout.docx")
+                self._draw(layout, dest, timeout)
+        else:
+            self._draw(source, dest, timeout)
+        _require_pdf(dest, self.name)
+        _require_source_text_in_proof(source, dest)
+        return dest
+
+    def _draw(self, source: Path, dest: Path, timeout: float | None) -> None:
         argv = [
             sys.executable,
             "-c",
@@ -706,9 +739,6 @@ class DxpdfBackend:
                 or proc.stdout.strip()
                 or f"dxpdf exit {proc.returncode}"
             )
-        _require_pdf(dest, self.name)
-        _require_source_text_in_proof(source, dest)
-        return dest
 
 
 class LibreOfficeBackend:

@@ -217,8 +217,25 @@ def test_legacy_upload_reports_conversion_preflight(client, monkeypatch):
         },
     )
     assert resp.status_code == 422
-    assert resp.json()["detail"]["message"] == "LibreOffice was found but could not convert a test file."
+    message = resp.json()["detail"]["message"]
+    assert "broken.doc" in message and "older Word file (.doc)" in message
+    assert ".docx or PDF" in message
+    assert "LibreOffice was found" not in message
     assert resp.json()["detail"]["code"] == "unprocessable"
+
+
+def test_hwp_upload_names_hangul_and_conversion(client, monkeypatch):
+    import redactor.office.convert as convert
+
+    monkeypatch.setattr(convert, "soffice_status", lambda *a, **k: (False, "blocked"))
+    resp = client.post(
+        "/api/v1/documents",
+        files={"file": ("계약서.hwp", io.BytesIO(b"\xd0\xcf\x11\xe0" + b"\x00" * 32), "application/x-hwp")},
+    )
+    assert resp.status_code == 422
+    message = resp.json()["detail"]["message"]
+    assert "Hangul file (.hwp)" in message and "Hancom" in message
+    assert "REDACTOR_" not in message
 
 
 def test_docx_upload_works_without_libreoffice(client, monkeypatch, tmp_path):

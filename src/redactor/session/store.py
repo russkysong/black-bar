@@ -185,11 +185,11 @@ class SessionStore:
             content = _image_to_pdf_bytes(content, ext)
             ext = "pdf"
 
-        # Legacy .doc / Hangul .hwp(x) have no native reader; convert to .docx
+        # Legacy .doc / Hangul .hwp have no native reader; convert to .docx
         # via LibreOffice up front, then treat like an uploaded .docx. The
         # original upload's sha256 is still recorded for the audit trail.
         doc_sha = None
-        if ext in ("doc", "hwp", "hwpx"):
+        if ext in ("doc", "hwp"):
             import hashlib
             import tempfile
 

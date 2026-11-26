@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-# OOXML zip formats with an embedded-image layer.
-ZIP_OFFICE_KINDS = ("docx", "pptx", "xlsx")
+# Zip formats with an embedded-image layer (OOXML plus Hangul HWPX).
+ZIP_OFFICE_KINDS = ("docx", "pptx", "xlsx", "hwpx")
 # Every non-PDF format routed through the censored + PDF-proof pipeline.
 OFFICE_KINDS = ZIP_OFFICE_KINDS + ("html", "md")
 
@@ -78,6 +78,15 @@ def get_format(kind: str) -> OfficeFormat:
         from redactor.office.xlsx import apply_xlsx_replacements, harden_xlsx
 
         return OfficeFormat("xlsx", _xlsx_text, apply_xlsx_replacements, harden_xlsx)
+    if kind == "hwpx":
+        from redactor.hwpx.document import (
+            apply_hwpx_replacements,
+            carrier_text,
+            harden_hwpx,
+            read_hwpx_text,
+        )
+
+        return OfficeFormat("hwpx", read_hwpx_text, apply_hwpx_replacements, harden_hwpx, carrier_text)
     if kind == "html":
         from redactor.web.html_doc import (
             apply_html_replacements,

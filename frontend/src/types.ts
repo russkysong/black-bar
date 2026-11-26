@@ -53,7 +53,7 @@ export interface DocumentMeta {
   page_sizes: [number, number][]
   sha256: string
   scanned_pages: ScannedPage[]
-  kind: 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'html' | 'md'
+  kind: 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'hwpx' | 'html' | 'md'
 }
 
 export type DetectionLevel = 'standard' | 'thorough'

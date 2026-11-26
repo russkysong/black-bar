@@ -30,7 +30,7 @@ export function UploadScreen() {
   if (config) {
     if (!tools.libreoffice) {
       envIssues.push(
-        'Legacy Word/HWP (.doc / .hwp / .hwpx) need LibreOffice. Save as .docx or PDF before choosing a file.',
+        'Older Word/Hangul files (.doc / .hwp) need LibreOffice. Save as .docx, .hwpx or PDF before choosing a file.',
       )
     }
     if (!localOcrReady(tools)) {
@@ -73,7 +73,7 @@ export function UploadScreen() {
             <path className="redline-bar" d="M8 22v7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           </svg>
           <span className="dropzone-title">{busy ? 'Opening your document…' : 'Drop your file here'}</span>
-          <span className="dropzone-formats">PDF, Word, PowerPoint, Excel, HTML, Markdown, or image</span>
+          <span className="dropzone-formats">PDF, Word, Hangul (.hwpx), PowerPoint, Excel, HTML, Markdown, or image</span>
           <span className="button primary" aria-hidden="true">
             {busy ? 'Please wait…' : 'Choose file'}
           </span>
@@ -92,7 +92,7 @@ export function UploadScreen() {
         />
         {(!config || tools.libreoffice) && (
           <p className="dropzone-legacy-hint muted">
-            .doc / .hwp / .hwpx need LibreOffice — or save as .docx / PDF first.
+            .doc / .hwp need LibreOffice — or save as .docx, .hwpx or PDF first.
           </p>
         )}
 

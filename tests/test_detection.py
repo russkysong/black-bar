@@ -1763,7 +1763,7 @@ def test_engine_enhanced_mode_skips_missing_optional_detectors(monkeypatch):
     )
 
     assert [d.name for d in engine.detectors] == [
-        "regex", "structure", "korean", "ner", "korean_ner"
+        "regex", "structure", "russian", "korean", "ner", "korean_ner"
     ]
 
 

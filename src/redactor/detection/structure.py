@@ -182,6 +182,66 @@ def _acronym_names_party(alias: str, parties: list[str]) -> bool:
     )
 
 
+# A quoted short name in parentheses: ("KMC"), (the "SoKia").
+_QUOTED_ALIAS_RE = re.compile(
+    r'\(\s*(?:the\s+)?["“]([A-Z][A-Za-z0-9.\'-]{1,40})["”]\s*\)'
+)
+# A suffixed company name, searched inside one line of a party description.
+_LINE_ORG_RE = re.compile(
+    rf"{_ORG_TOKEN}(?:[ \t]+{_ORG_TOKEN}){{0,4}}(?:,[ \t]*|[ \t]+)(?:{_ORG_SUFFIX})\.?(?![A-Za-z])"
+)
+# 'the "IZHAVTO" Factory': a quoted name in front of a plant names a company.
+_QUOTED_FACILITY_RE = re.compile(
+    r'["“]([A-Z][A-Za-z0-9&\'-]{2,40}(?:[ \t]+[A-Z][A-Za-z0-9&\'-]+){0,3})["”][ \t]+'
+    r"(?:Factory|Plant|Works|Mill|Refinery|Shipyard)\b"
+)
+# "having its principal office at <address> (" — the cue fixes where the
+# address starts; the alias quote, a semicolon or the next party ends it.
+_OFFICE_ADDRESS_RE = re.compile(
+    r"(?i:\b(?:having|with)[ \t]+(?:its|his|her|their|an?)[ \t]+"
+    r"(?:(?:principal|registered|head|main)[ \t]+)?"
+    r"(?:office|offices|address|place[ \t]+of[ \t]+business|seat)"
+    r"(?:[ \t]+(?:located|situated))?[ \t]+at"
+    r"|\b(?:residing|domiciled|located)[ \t]+at)"
+    r"[ \t:]+([0-9A-Z][^\n();“”\"]{4,160}?)"
+    r"(?=[ \t]*\(|[ \t]*;|,?[ \t]+(?i:and|together|hereinafter|represented)\b|[ \t]*\n|$)"
+)
+
+
+def _party_initials_with_suffix(entity: str) -> str:
+    """'Kia Motors Corporation' -> 'KMC': the legal form supplies a letter."""
+    letters = [
+        raw.strip(".,'\"")[0].upper()
+        for raw in entity.replace(",", " ").split()
+        if raw.strip(".,'\"") and raw.strip(".,'\"").lower() not in {"of", "de", "and", "the", "&"}
+    ]
+    return "".join(letters)
+
+
+def _clause_party_for_alias(text: str, quote: int, alias: str) -> str | None:
+    """The company this alias abbreviates, named earlier on the same line.
+
+    Long party descriptions put the alias after the incorporation and office
+    clauses, so the word before the quote is a city or country. Only a
+    company whose initials or name stem match the alias counts, which keeps
+    a statute acronym ("FCPA") after a party description out.
+    """
+    line_start = text.rfind("\n", 0, quote) + 1
+    window_start = max(line_start, quote - 600)
+    candidates = [
+        m.group(0) for m in _LINE_ORG_RE.finditer(text, window_start, quote)
+    ]
+    for entity in reversed(candidates):
+        if _is_boilerplate_party(entity) or _suffix_only_party(entity):
+            continue
+        if alias.isupper() and alias.isalpha() and 2 <= len(alias) <= 6:
+            if alias in (_party_initials(entity), _party_initials_with_suffix(entity)):
+                return entity
+        if _alias_is_party_stem(alias, entity):
+            return entity
+    return None
+
+
 def _phrase_before(text: str, index: int) -> str:
     """Capitalized name ending at index, including a comma-separated legal suffix.
 
@@ -467,6 +527,38 @@ class StructureDetector:
                     sources=[Source.STRUCTURE],
                 )
             )
+
+        emitted = {(s.start, s.end) for s in out}
+        for m in _QUOTED_ALIAS_RE.finditer(text):
+            a_start, a_end = m.span(1)
+            alias = m.group(1).strip()
+            if (a_start, a_end) in emitted or "\f" in alias:
+                continue
+            if (alias in _DOC_ACRONYMS or alias.lower() in _NAME_STOPWORDS
+                    or (not alias.isupper() and _is_stopword_name(alias))):
+                continue
+            party = _clause_party_for_alias(text, m.start(), alias)
+            if party is None:
+                continue
+            out.append(TextSpan(start=a_start, end=a_end, text=alias, category=Category.ORG,
+                                confidence=0.85, sources=[Source.STRUCTURE]))
+            emitted.add((a_start, a_end))
+
+        for m in _QUOTED_FACILITY_RE.finditer(text):
+            start, end = m.span(1)
+            if "\f" in text[start:end] or _is_stopword_name(text[start:end]):
+                continue
+            out.append(TextSpan(start=start, end=end, text=text[start:end], category=Category.ORG,
+                                confidence=0.85, sources=[Source.STRUCTURE]))
+
+        for m in _OFFICE_ADDRESS_RE.finditer(text):
+            start, end = m.span(1)
+            raw = text[start:end].rstrip(" \t,.")
+            end = start + len(raw)
+            if "\f" in raw or not re.search(r"\d", raw) or len(raw) < 8:
+                continue
+            out.append(TextSpan(start=start, end=end, text=raw, category=Category.ADDRESS,
+                                confidence=0.85, sources=[Source.STRUCTURE]))
 
         for m in _CAPTION_RE.finditer(text):
             for group in (1, 2):

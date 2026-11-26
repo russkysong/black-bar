@@ -196,6 +196,13 @@ class NerDetector:
                 category = Category.ORG
             if "\f" in span_text or len(span_text.strip()) < 3:
                 continue
+            # The English model cannot read Cyrillic: it tags Russian clause
+            # fragments ("СОК в самые кратчайшие") as companies. Cyrillic names
+            # belong to the multilingual layer and its Russian gate.
+            from redactor.detection.russian import has_cyrillic
+
+            if has_cyrillic(span_text):
+                continue
             # Shave leading determiners ("the Settlement Amount" -> "Settlement Amount").
             tokens = span_text.split()
             while tokens and tokens[0].lower() in _LEADING_DETERMINERS:

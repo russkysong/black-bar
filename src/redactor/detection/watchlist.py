@@ -46,11 +46,23 @@ _TOKEN_GAP = r"[\s\f\-]+"
 _TERM_SPLIT = re.compile(r"[\s\-]+")
 
 
+# Latin and Cyrillic letters that look the same. Bilingual drafts mix them
+# inside one word ("CОК" with a Latin C), so a term matches either spelling.
+_HOMOGLYPH_PAIRS = "AА BВ EЕ KК MМ HН OО PР CС TТ XХ aа eе oо pр cс yу xх"
+_HOMOGLYPHS: dict[str, str] = {}
+for _pair in _HOMOGLYPH_PAIRS.split():
+    _HOMOGLYPHS[_pair[0]] = _HOMOGLYPHS[_pair[1]] = f"[{_pair}]"
+
+
+def _token_pattern(token: str) -> str:
+    return "".join(_HOMOGLYPHS.get(ch) or re.escape(ch) for ch in token)
+
+
 def _term_pattern(folded_term: str) -> re.Pattern[str] | None:
     tokens = [tok for tok in _TERM_SPLIT.split(folded_term) if tok]
     if not tokens:
         return None
-    body = _TOKEN_GAP.join(re.escape(tok) for tok in tokens)
+    body = _TOKEN_GAP.join(_token_pattern(tok) for tok in tokens)
     # Left: not mid-word. Right: end / non-word / Korean particle.
     pattern = (
         rf"(?<!\w)(?:{body})"

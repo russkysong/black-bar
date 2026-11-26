@@ -77,6 +77,13 @@ _DATE_LABEL_RE = re.compile(r"\bdate\s*:", re.IGNORECASE)
 # Personal cues — a date of birth. Takes precedence over operative cues.
 # Hangul cues use token boundaries so "생일" does not fire inside "발생일".
 _PERSONAL_CUES = ("date of birth", "dob", "born on", "birthday", "birth date")
+# Russian cues: date of birth vs contract timing (signing, term, termination,
+# "no later than", "by the end of").
+_RU_PERSONAL_CUE_RE = re.compile(r"(?i)(?:дата\s+рождени|родил|рожд[её]н|г\.\s*р\.)")
+_RU_OPERATIVE_CUE_RE = re.compile(
+    r"(?i)(?:растор|вступ|срок|не\s+позднее|до\s+конца|в\s+конце|заключ|действ|"
+    r"подписан|начал|оконч|истеч|с\s+даты|от\s+даты|прекращ)"
+)
 _KO_PERSONAL_CUE_RE = re.compile(
     r"(?<![가-힣])(?:생년월일|출생일|출생연월일|탄생일|생일|출생|탄생|"
     r"태어난|태어났|태어나신|태어나|년생)(?![가-힣])"
@@ -118,6 +125,10 @@ def classify_date(text: str, start: int, end: int) -> Category:
         _consider(prefix_lower.rfind(cue), Category.DATE)
     for match in _KO_PERSONAL_CUE_RE.finditer(prefix):
         _consider(match.start(), Category.DATE)
+    for match in _RU_PERSONAL_CUE_RE.finditer(prefix):
+        _consider(match.start(), Category.DATE)
+    for match in _RU_OPERATIVE_CUE_RE.finditer(prefix):
+        _consider(match.start(), Category.DATE_OPERATIVE)
     _consider(_rightmost(list(_OPERATIVE_STEM_RE.finditer(prefix_lower))), Category.DATE_OPERATIVE)
     for cue in _KO_OPERATIVE_CUES:
         _consider(prefix.rfind(cue), Category.DATE_OPERATIVE)

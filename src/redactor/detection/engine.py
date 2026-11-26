@@ -690,7 +690,9 @@ def build_engine(mode: str = "deterministic", settings=None) -> HybridDetector:
 
     settings = settings or get_settings()
     skipped: list[str] = []
-    detectors: list[Detector] = [PatternDetector(), StructureDetector()]
+    from redactor.detection.russian import RussianDetector
+
+    detectors: list[Detector] = [PatternDetector(), StructureDetector(), RussianDetector()]
     if mode in ("deterministic", "enhanced"):
         detectors.append(KoreanDetector())
         from redactor.detection.ner import NerDetector

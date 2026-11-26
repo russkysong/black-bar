@@ -27,6 +27,7 @@ from __future__ import annotations
 from redactor.detection.ner import _spacy_chunks
 from redactor.detection.patterns import _trim
 from redactor.detection.precision import looks_distinctive
+from redactor.detection.russian import cyrillic_category, has_cyrillic, keep_cyrillic_entity
 from redactor.models import Category, Source, TextSpan
 
 _LABEL_MAP = {
@@ -108,6 +109,10 @@ class MultilingualNerDetector:
             # common-word accented-Latin defined term.
             if not looks_distinctive(span_text):
                 continue
+            if has_cyrillic(span_text):
+                if not keep_cyrillic_entity(span_text, category):
+                    continue
+                category = cyrillic_category(span_text, category)
             out.append(
                 TextSpan(
                     start=offset + start,

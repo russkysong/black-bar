@@ -696,27 +696,54 @@ def _chromium_spawn_argv(
     return inner
 
 
+def _docx_layout_for(source: Path):
+    suffix = source.suffix.lower()
+    if suffix == ".hwpx":
+        from redactor.hwpx.to_docx import hwpx_to_docx
+
+        return hwpx_to_docx
+    if suffix in (".xlsx", ".pptx"):
+        from redactor.office.layout_docx import LAYOUTS
+
+        return LAYOUTS[suffix]
+    return None
+
+
 class DxpdfBackend:
     name = "dxpdf"
 
     def available(self, source: Path) -> bool:
-        return (
-            source.suffix.lower() in (".docx", ".hwpx")
-            and convert_mod._app_converter_allowed(sys.executable)
+        suffix = source.suffix.lower()
+        if suffix not in (".docx", ".hwpx", ".xlsx", ".pptx"):
+            return False
+        if not (
+            convert_mod._app_converter_allowed(sys.executable)
             and importlib.util.find_spec("dxpdf") is not None
-        )
+        ):
+            return False
+        if suffix in (".xlsx", ".pptx"):
+            # LibreOffice draws slides and sheets faithfully; the DOCX layout
+            # is the fallback for machines where it cannot run.
+            return not convert_mod.soffice_status()[0]
+        return True
 
     def convert(self, source: Path, dest: Path, timeout: float | None = None) -> Path:
         convert_mod._require_app_converter_allowed(sys.executable)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.unlink(missing_ok=True)
-        if source.suffix.lower() == ".hwpx":
-            # HWPX is laid out as a throwaway DOCX for drawing only; the
-            # source-text check below still runs against the HWPX itself.
-            from redactor.hwpx.to_docx import hwpx_to_docx
+        layout_fn = _docx_layout_for(source)
+        if layout_fn is not None:
+            # HWPX / XLSX / PPTX are laid out as a throwaway DOCX for drawing
+            # only; the source-text checks below still run on the source.
+            from redactor.office.media import is_raster_media, list_unrendered_visuals
 
-            with tempfile.TemporaryDirectory(prefix="blackbar_hwpx_", dir=dest.parent) as tmp:
-                layout = hwpx_to_docx(source, Path(tmp) / "layout.docx")
+            undrawable = [v for v in list_unrendered_visuals(source) if not is_raster_media(v)]
+            if undrawable:
+                raise convert_mod.ConversionError(
+                    f"layout proof cannot draw {len(undrawable)} chart(s) or drawing(s)"
+                )
+            with tempfile.TemporaryDirectory(prefix="blackbar_layout_", dir=dest.parent) as tmp:
+                layout = layout_fn(source, Path(tmp) / "layout.docx")
                 self._draw(layout, dest, timeout)
         else:
             self._draw(source, dest, timeout)

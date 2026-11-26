@@ -220,6 +220,23 @@ def _pptx_notes_with_picture(path: Path) -> Path:
     return path
 
 
+def _pptx_notes_with_chart(path: Path) -> Path:
+    """A chart no local proof engine here can draw: the upload must refuse."""
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(1)).text_frame.text = PUBLIC
+    data = CategoryChartData()
+    data.categories = ["a", "b"]
+    data.add_series("s", (1, 2))
+    slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(3), Inches(4), Inches(3), data)
+    slide.notes_slide.notes_text_frame.text = SECRET
+    prs.save(str(path))
+    return path
+
+
 def _payload_is_finished_artifact(body: bytes) -> bool:
     if body.startswith(b"%PDF") or body.startswith(b"PK\x03\x04"):
         return True
@@ -245,8 +262,10 @@ def _assert_download_routes_unavailable(client: TestClient, doc_id: str) -> None
         assert not _payload_is_finished_artifact(resp.content)
 
 
-def test_notes_plus_embedded_image_refuses_and_leaves_no_download(tmp_path):
-    src = _pptx_notes_with_picture(tmp_path / "notes-image.pptx")
+def test_notes_plus_undrawable_chart_refuses_and_leaves_no_download(tmp_path, monkeypatch):
+    monkeypatch.setattr(convert, "soffice_status", lambda *a, **k: (False, "blocked"))
+    monkeypatch.setattr(convert, "soffice_available", lambda: False)
+    src = _pptx_notes_with_chart(tmp_path / "notes-image.pptx")
     store = SessionStore(tmp_path / "sessions")
     with pytest.raises(convert.ConversionError, match="visual"):
         store.create_document("notes-image.pptx", src.read_bytes())
@@ -317,12 +336,14 @@ def test_refused_upload_download_routes_are_unavailable(tmp_path, monkeypatch):
     assert still_redacted.content.startswith(b"%PDF")
 
 
-def test_refused_upload_leaves_no_verified_state_and_allows_another_upload(tmp_path):
+def test_refused_upload_leaves_no_verified_state_and_allows_another_upload(tmp_path, monkeypatch):
+    monkeypatch.setattr(convert, "soffice_status", lambda *a, **k: (False, "blocked"))
+    monkeypatch.setattr(convert, "soffice_available", lambda: False)
     client = TestClient(create_app(sessions_dir=tmp_path / "sessions"))
     refused = _upload_pptx(
         client,
         "notes-image.pptx",
-        _pptx_notes_with_picture(tmp_path / "notes-image.pptx").read_bytes(),
+        _pptx_notes_with_chart(tmp_path / "notes-image.pptx").read_bytes(),
     )
     assert refused.status_code == 422, refused.text
     detail = refused.json()["detail"]
@@ -345,6 +366,25 @@ def test_refused_upload_leaves_no_verified_state_and_allows_another_upload(tmp_p
     assert source.status_code == 200
     assert source.content.startswith(b"%PDF")
     assert client.get(f"/api/v1/documents/{doc_id}/export/redacted.pdf").status_code == 404
+
+
+@pytest.mark.skipif(
+    not pb.DxpdfBackend().available(Path("probe.docx")), reason="dxpdf cannot run here"
+)
+def test_notes_plus_picture_now_gets_a_drawn_proof_with_notes(tmp_path, monkeypatch):
+    """Without LibreOffice the layout proof draws the picture instead of refusing,
+    and the speaker notes still have to be in it (and redacted on export)."""
+    monkeypatch.setattr(convert, "soffice_status", lambda *a, **k: (False, "blocked"))
+    src = _pptx_notes_with_picture(tmp_path / "notes-image.pptx")
+    store, doc_id, proof, result = _export_search(
+        tmp_path, "notes-image.pptx", src.read_bytes(), SECRET
+    )
+    assert result.safe
+    assert PUBLIC in _pdf_text(proof)
+    assert SECRET not in _pdf_text(proof)
+    with fitz.open(store.source_proof_pdf(doc_id)) as doc:
+        assert SECRET in " ".join(page.get_text() for page in doc)
+        assert any(page.get_images() for page in doc)
 
 
 def test_notes_without_image_is_the_positive_control(tmp_path):

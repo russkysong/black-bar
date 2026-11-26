@@ -504,20 +504,19 @@ function CategoryGroup({
       <span className="change-bar" aria-hidden="true" />
       <div className="proposal-body">
       <div className="proposal-text" title={label}>{label}</div>
-      <div className="proposal-meta">
+      <div
+        className="proposal-meta"
+        title={p.span ? `Found by ${p.span.sources.join(' + ')} · ${Math.round(p.span.confidence * 100)}% confidence` : undefined}
+      >
         <span>p.{item.pageNumbers.join(', ')}</span>
         {isAuto && (
           <span className="auto-badge" title="Blacked out by the app. Press a or ✓ to keep it, r or ✕ to undo.">
             Auto · check
           </span>
         )}
-        {p.span && <span className="sources">{p.span.sources.join(' + ')}</span>}
-        {p.span && p.span.confidence < 0.98 && (
-          <span
-            className={p.span.confidence < 0.8 ? 'confidence weak' : 'confidence'}
-            title="Detector confidence for this span"
-          >
-            {Math.round(p.span.confidence * 100)}%
+        {p.span && p.span.confidence < 0.8 && (
+          <span className="confidence weak">
+            {Math.round(p.span.confidence * 100)}% sure
           </span>
         )}
         {p.span?.sensitivity && p.span.sensitivity !== 'medium' && (

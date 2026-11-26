@@ -638,14 +638,8 @@ button.env-chip:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); co
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* blackline semantics: accepted = struck (removed); rejected = kept, quiet */
-.proposal-item.status-accepted .proposal-text {
-  text-decoration: line-through;
-  text-decoration-thickness: 0.24em;
-  text-decoration-color: var(--ink);
-  text-decoration-skip-ink: none;
-  color: var(--ink);
-}
+/* accepted = plain ink (the black change bar marks it); rejected = quiet */
+.proposal-item.status-accepted .proposal-text { color: var(--ink); }
 .proposal-item.status-rejected .proposal-text { color: var(--faint); font-weight: 400; }
 .proposal-meta {
   display: flex;
@@ -669,7 +663,7 @@ button.env-chip:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); co
 .sensitivity-low { color: var(--faint); font-weight: 500; }
 .sensitivity-review { color: var(--redline); }
 .confidence { white-space: nowrap; }
-.auto-badge { color: var(--redline); font-weight: 600; white-space: nowrap; }
+.auto-badge { color: var(--muted); font-weight: 500; white-space: nowrap; }
 .proposal-item.auto .change-bar { background: repeating-linear-gradient(180deg, var(--ink) 0 4px, transparent 4px 7px); }
 .auto-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12.5px; }
 .auto-tally { color: var(--muted); }

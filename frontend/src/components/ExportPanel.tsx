@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { reviewCounts, useStore } from '../state/store'
 import { scannedExportNextStep } from '../lib/ocrSkip'
 import { exportReadinessLines } from '../lib/exportReadiness'
+import { hasImageContent } from '../lib/regions'
 import { IconCheck, IconDownload, IconLock } from './icons'
 
 const MODE_LABEL: Record<string, string> = {
@@ -26,6 +27,8 @@ export function ExportPanel() {
   const doExport = useStore((s) => s.doExport)
   const clearError = useStore((s) => s.clearError)
   const exportMode = useStore((s) => s.exportMode)
+  const imageCount = useStore((s) => s.images.length)
+  const picturesUseLabel = exportMode === 'replace' && hasImageContent(meta, imageCount, proposals)
 
   const counts = reviewCounts(proposals)
   const [allowIncomplete, setAllowIncomplete] = useState(false)
@@ -125,6 +128,7 @@ export function ExportPanel() {
             Replace: the same original always gets the same stand-in on this machine. The legend
             maps stand-ins back to originals — <strong>never share it with the
             redacted file</strong>. Style is set on the document viewer.
+            {picturesUseLabel && <> Pictures and scanned pages use Label: a stand-in is never typed onto an image.</>}
           </p>
         )}
 

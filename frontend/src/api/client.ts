@@ -1,6 +1,6 @@
 import type {
   ConfigResponse, DocumentResponse, ExportMode, ExportRefusal, ExportResponse,
-  JobStatus, Proposal, ProposalStatus, RedactionBox,
+  ImageRegion, JobStatus, Proposal, ProposalStatus, RedactionBox,
 } from '../types'
 
 const DEFAULT_BASE = '/api/v1'
@@ -172,7 +172,9 @@ export const api = {
     ),
 
   redactText: (docId: string, text: string, replacement?: string) =>
-    request<{ proposals: Proposal[] }>(
+    // proposals: created or changed (an open/rejected suggestion now accepted).
+    // matched: occurrences in the document, including ones already redacted.
+    request<{ proposals: Proposal[]; matched: number }>(
       `/documents/${docId}/redact-text`,
       json({ text, ...(replacement ? { replacement } : {}) }),
     ),
@@ -210,6 +212,15 @@ export const api = {
 
   addBox: (docId: string, box: RedactionBox) =>
     request<Proposal>(`/documents/${docId}/boxes`, json(box)),
+
+  images: (docId: string) =>
+    request<{ images: ImageRegion[] }>(`/documents/${docId}/images`),
+
+  imageFileUrl: (docId: string, index: number) =>
+    withToken(`${launchApiBase()}/documents/${docId}/images/${index}/file`),
+
+  addRegion: (docId: string, region: { scope: 'page'; page: number } | { scope: 'image'; image: number }) =>
+    request<Proposal>(`/documents/${docId}/regions`, json(region)),
 
   styleLabels: (docId: string, mode: ExportMode) =>
     request<{ mode: ExportMode; labels: Record<string, string> }>(

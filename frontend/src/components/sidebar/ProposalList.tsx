@@ -9,6 +9,8 @@ import {
 import type { DisplayProposal, ReviewOrder } from '../../state/store'
 import type { Proposal } from '../../types'
 import { IconCheck, IconChevron, IconSearch, IconTrash, IconUndo, IconWatch, IconX } from '../icons'
+import { regionTitle } from '../../lib/regions'
+import { PicturesPanel } from './PicturesPanel'
 
 function SearchRedact() {
   const searchAndRedact = useStore((s) => s.searchAndRedact)
@@ -30,16 +32,19 @@ function SearchRedact() {
     const q = query.trim()
     if (q.length < 2) return
     const r = replacement.trim()
-    const n = await searchAndRedact(q, r || undefined)
+    const { changed: n, matched } = await searchAndRedact(q, r || undefined)
     if (n > 0 && r) {
       // a replacement only takes effect in replace mode — switch so the
       // user sees what they asked for
       setExportMode('replace')
     }
+    const times = (k: number) => `${k} occurrence${k === 1 ? '' : 's'}`
     setResult(
-      n > 0
-        ? `${r ? 'replacing' : 'redacted'} ${n} occurrence${n === 1 ? '' : 's'}${r ? ` with “${r}”` : ''}`
-        : 'no new occurrences',
+      matched === 0
+        ? `“${q}” not found`
+        : n > 0
+          ? `${r ? 'replacing' : 'redacted'} ${times(matched)}${r ? ` with “${r}”` : ''}`
+          : `all ${times(matched)} already redacted`,
     )
     setQuery('')
     setReplacement('')
@@ -270,6 +275,7 @@ export function ProposalList() {
       <aside className="sidebar">
         <SearchRedact />
         <div className="sidebar-empty" aria-live="polite">{empty}</div>
+        <PicturesPanel />
         <WatchlistPanel />
       </aside>
     )
@@ -386,6 +392,7 @@ export function ProposalList() {
           />
         ))}
       </div>
+      <PicturesPanel />
       <WatchlistPanel />
     </aside>
   )
@@ -482,7 +489,7 @@ function CategoryGroup({
   const exportMode = useStore((s) => s.exportMode)
   const renderRow = (item: DisplayProposal) => {
     const p = item.proposal
-    const label = p.span ? p.span.text : `manual box (page ${p.boxes[0].page + 1})`
+    const label = p.span ? p.span.text : regionTitle(p)
     const isAuto = item.occurrences.some((o) => autoSet.has(o.id))
     return (
     <li
@@ -508,7 +515,7 @@ function CategoryGroup({
         className="proposal-meta"
         title={p.span ? `Found by ${p.span.sources.join(' + ')} · ${Math.round(p.span.confidence * 100)}% confidence` : undefined}
       >
-        <span>p.{item.pageNumbers.join(', ')}</span>
+        {item.pageNumbers.length > 0 && <span>p.{item.pageNumbers.join(', ')}</span>}
         {isAuto && (
           <span className="auto-badge" title="Blacked out by the app. Press a or ✓ to keep it, r or ✕ to undo.">
             Auto · check
@@ -568,7 +575,7 @@ function CategoryGroup({
           </button>
         )}
         {!p.span && (
-          <button className="icon-btn reject" onClick={() => onDelete(p.id)} title="Delete manual box" aria-label="Delete manual box">
+          <button className="icon-btn reject" onClick={() => onDelete(p.id)} title={p.scope ? 'Remove this redaction' : 'Delete manual box'} aria-label={`Remove ${label}`}>
             <IconTrash />
           </button>
         )}

@@ -227,6 +227,19 @@ def image_boxes_for_spans(spans, image_index) -> dict[str, list[tuple]]:
     return by_part
 
 
+def whole_image_proposals(state: DocumentState, *, src_path: Path) -> list[Proposal]:
+    """Accepted whole-image redactions whose media part exists in the file."""
+    from redactor.office.media import list_media
+    from redactor.office.registry import ZIP_OFFICE_KINDS
+
+    if state.meta.kind not in ZIP_OFFICE_KINDS:
+        return []  # HTML / Markdown carry no embedded picture parts
+    parts = set(list_media(src_path))
+    return [p for p in state.proposals
+            if p.status is ProposalStatus.ACCEPTED and p.scope == "image"
+            and p.part is not None and p.part in parts]
+
+
 def _accepted_with_spans(state: DocumentState) -> list[Proposal]:
     return [
         p
@@ -367,7 +380,8 @@ def _render_censored(
     # (they are separated by "\f", which detection never crosses).
     text_accepted = [p for p in accepted if p.span.end <= doc_len and p.id in text_map]
     image_accepted = [p for p in accepted if p.span.start >= doc_len]
-    if not text_accepted and not image_accepted:
+    whole_images = whole_image_proposals(state, src_path=store.original_office(doc_id, kind))
+    if not text_accepted and not image_accepted and not whole_images:
         raise ExportRefused("no_redactions", "No accepted redactions to apply.")
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -401,15 +415,28 @@ def _render_censored(
     hardening = fmt.harden(out)
 
     image_parts = 0
-    if image_accepted:
-        from redactor.office.media import redact_media
+    if image_accepted or whole_images:
+        from redactor.models import REGION_LABELS
+        from redactor.office.media import media_size, redact_media
+        from redactor.service import build_alias_map
 
-        boxes = image_boxes_for_spans([p.span for p in image_accepted], image_index)
-        padded = {
-            part: [(x0 - 2, y0 - 2, x1 + 2, y1 + 2) for (x0, y0, x1, y1) in rects]
-            for part, rects in boxes.items()
-        }
-        image_parts = redact_media(out, out, padded)
+        alias_map = build_alias_map(state) if mode in {"label", "replace"} else None
+        padded: dict[str, list[tuple]] = {}
+        labels: dict[str, list[tuple]] = {}
+        for p in image_accepted:
+            for part, rects in image_boxes_for_spans([p.span], image_index).items():
+                rects = [(x0 - 2, y0 - 2, x1 + 2, y1 + 2) for (x0, y0, x1, y1) in rects]
+                padded.setdefault(part, []).extend(rects)
+                label = alias_map.get(p.span.text) if alias_map is not None else None
+                if label:
+                    widest = max(rects, key=lambda r: r[2] - r[0])
+                    labels.setdefault(part, []).append((widest, label))
+        for p in whole_images:
+            width, height = media_size(src, p.part)
+            whole = (0, 0, width, height)
+            padded[p.part] = [whole]  # the whole picture: nothing else matters
+            labels[p.part] = [(whole, REGION_LABELS["image"])] if alias_map is not None else []
+        image_parts = redact_media(out, out, padded, labels)
 
     # Neutralize any relationship Target still carrying an accepted literal
     # (e.g. a hyperlink URL) — the rels-layer leak vector. Surgical: other
@@ -430,6 +457,7 @@ def _render_censored(
         "text_edits": edits,
         "text_accepted": text_accepted,
         "image_accepted": image_accepted,
+        "whole_images": whole_images,
         "image_parts": image_parts,
     }
     return text_map, hardening, info
@@ -675,6 +703,13 @@ def export_office(
         img_result = verify_office_images(censored, kind, image_surfaces)
         if not img_result.safe:
             result = img_result
+    if result.safe and info["whole_images"]:
+        from redactor.office.media import verify_whole_images
+
+        leaks = verify_whole_images(censored, [p.part for p in info["whole_images"]],
+                                    labeled=mode in {"label", "replace"})
+        if leaks:
+            result = VerificationResult(safe=False, leaks=leaks)
     if result.safe and mode == "replace":
         # Presence is checked against the censored office file, not the proof:
         # LibreOffice renders slides only (not PPTX speaker notes) and may
@@ -697,7 +732,9 @@ def export_office(
             leaks=result.leaks,
         )
 
-    replacement_map = {p.id: text_map.get(p.id) for p in state.proposals}
+    # Image content never carries a stand-in, so the legend lists text only.
+    text_ids = {p.id for p in info["text_accepted"]}
+    replacement_map = {p.id: text_map.get(p.id) for p in state.proposals if p.id in text_ids}
     notes = [note for note in state.detection.warnings
              if not note.startswith("Native PDF proof displays ")]
     if native and expected_text is not None:
@@ -718,14 +755,16 @@ def export_office(
     )
     if info["image_parts"]:
         notes.append(
-            f"{info['image_parts']} embedded image(s) had text OCR'd and "
-            "box-redacted (pixels destroyed); image content is always "
-            "box-redacted regardless of export style (ADR-002)."
+            f"{info['image_parts']} embedded image(s) were box-redacted (pixels "
+            "destroyed). In Label and Replace styles the boxes carry Label-style "
+            "aliases; stand-in text is never typed onto pixels."
         )
+    if info["whole_images"]:
+        notes.append(f"{len(info['whole_images'])} whole embedded image(s) were painted out entirely.")
     skipped_manual = [
         p.id
         for p in state.proposals
-        if p.status is ProposalStatus.ACCEPTED and p.span is None
+        if p.status is ProposalStatus.ACCEPTED and p.span is None and p.scope is None
     ]
     if skipped_manual:
         notes.append(

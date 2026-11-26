@@ -37,6 +37,25 @@ export interface Proposal {
   boxes: RedactionBox[]
   status: ProposalStatus
   replacement: string | null
+  /** Whole-region redaction: one whole picture, or one whole PDF page. */
+  scope?: 'image' | 'page' | null
+  /** Office files: the picture's media part (it has no review-PDF box). */
+  part?: string | null
+}
+
+/** A picture a whole-image redaction can target (GET /documents/{id}/images). */
+export interface ImageRegion {
+  index: number
+  /** PDF: page and rectangle in PDF points. */
+  page?: number | null
+  x0?: number | null
+  y0?: number | null
+  x1?: number | null
+  y1?: number | null
+  /** Office: media part and pixel size. */
+  part?: string | null
+  width?: number | null
+  height?: number | null
 }
 
 export interface ScannedPage {

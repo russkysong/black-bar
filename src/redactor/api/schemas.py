@@ -63,6 +63,36 @@ class BoxCreate(BaseModel):
     y1: float
 
 
+class ImageRegion(BaseModel):
+    """One picture a whole-image redaction can target.
+
+    PDF: `page` plus the picture's rectangle (PDF points). Office: `part` (the
+    media part) plus its pixel size; it has no reliable review-PDF position."""
+
+    index: int
+    page: int | None = None
+    x0: float | None = None
+    y0: float | None = None
+    x1: float | None = None
+    y1: float | None = None
+    part: str | None = None
+    width: int | None = None
+    height: int | None = None
+
+
+class ImageRegionsResponse(BaseModel):
+    images: list[ImageRegion]
+
+
+class RegionCreate(BaseModel):
+    """Whole-region redaction: scope "page" needs `page` (PDF only); scope
+    "image" needs `image`, an index from GET /documents/{id}/images."""
+
+    scope: str
+    page: int | None = None
+    image: int | None = None
+
+
 class ProposalList(BaseModel):
     proposals: list[Proposal]
 
@@ -113,6 +143,13 @@ class SearchResponse(BaseModel):
 class RedactTextRequest(BaseModel):
     text: str
     replacement: str | None = None  # replace-all: carried by every created proposal
+
+
+class RedactTextResponse(BaseModel):
+    # Proposals created or changed (an open/rejected suggestion now accepted).
+    proposals: list[Proposal]
+    # Occurrences of the text in the document, including ones already redacted.
+    matched: int
 
 
 class Watchlist(BaseModel):

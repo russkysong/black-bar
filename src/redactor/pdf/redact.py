@@ -112,6 +112,58 @@ def apply_redactions(
         doc.close()
 
 
+def wipe_pages(src: str | Path, pages: set[int], out: str | Path) -> None:
+    """Replace each listed page with a blank page of the same upright size.
+
+    Whole-page redaction: the page object, its content stream, images, fonts,
+    annotations and widgets are dropped, not covered. Later passes draw the
+    black box (and label) on the blank page."""
+    doc = fitz.open(src)
+    try:
+        for page_no in sorted(pages):
+            rect = doc[page_no].rect  # upright size (rotation applied)
+            doc.delete_page(page_no)
+            doc.new_page(pno=page_no, width=rect.width, height=rect.height)
+        doc.save(out, garbage=4, deflate=True, clean=True)
+    finally:
+        doc.close()
+
+
+def verify_wiped_pages(out: str | Path, pages: set[int], allowed: dict[int, str]) -> VerificationResult:
+    """A wiped page may carry only its black box and, in Label style, its label."""
+    leaks: list[str] = []
+    with fitz.open(out) as doc:
+        for page_no in sorted(pages):
+            page = doc[page_no]
+            if page.get_images(full=True):
+                leaks.append(f"whole-page redaction: page {page_no + 1} still holds an image")
+            text = _normalize(page.get_text("text"))
+            if text != _normalize(allowed.get(page_no, "")):
+                leaks.append(f"whole-page redaction: page {page_no + 1} still holds text")
+    return VerificationResult(safe=not leaks, leaks=leaks)
+
+
+def pdf_image_regions(src: str | Path, *, min_side: float = 24.0) -> list[RedactionBox]:
+    """Visible raster images per page, as upright page rectangles.
+
+    Images smaller than `min_side` points on either side (bullets, rules) are
+    skipped; rectangles are clipped to the page and de-duplicated."""
+    out: list[RedactionBox] = []
+    with fitz.open(src) as doc:
+        for page in doc:
+            seen: set[tuple[float, float, float, float]] = set()
+            for info in page.get_image_info():
+                rect = (fitz.Rect(info["bbox"]) * page.rotation_matrix) & page.rect
+                if rect.is_empty or rect.width < min_side or rect.height < min_side:
+                    continue
+                key = tuple(round(v, 1) for v in rect)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(RedactionBox(page=page.number, x0=rect.x0, y0=rect.y0, x1=rect.x1, y1=rect.y1))
+    return out
+
+
 _MARKER_FILL = (0.91, 0.95, 1.0)
 _MARKER_LINE = (0.35, 0.55, 0.85)
 

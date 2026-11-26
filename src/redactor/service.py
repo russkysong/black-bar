@@ -15,7 +15,7 @@ from pathlib import Path
 
 from redactor.config import Settings, get_settings
 from redactor.detection.engine import HybridDetector, build_engine
-from redactor.models import Proposal, ProposalStatus, RedactionBox
+from redactor.models import REGION_LABELS, Proposal, ProposalStatus, RedactionBox, Source
 from redactor.office.registry import OFFICE_KINDS
 from redactor.pdf.document import PdfDocument
 from redactor.pdf.locate import locate
@@ -403,28 +403,55 @@ def _boxes_for_ranges(
 def redact_text_everywhere(
     store: SessionStore, doc_id: str, query: str, replacement: str | None = None
 ) -> list[Proposal]:
-    """Search-and-redact: an accepted proposal for every occurrence of query.
+    """Search-and-redact: every occurrence of query ends up accepted.
+
+    Returns the proposals created or changed.
+
+    An occurrence that already has a suggestion with the same range reuses it:
+    an open or rejected suggestion becomes accepted (the user just asked for
+    this text everywhere). An occurrence inside an already accepted, larger
+    redaction is left alone. Anything else gets a new accepted proposal.
 
     Matching matches the watchlist matcher (case, Unicode fold, wraps/dashes,
-    whole-term boundaries). Propagation still uses exact ``find_all_occurrences``
-    on detected surfaces. With `replacement`, every created proposal carries it
-    (dashboard replace-all: "physically change every X into Y" on replace-mode
-    export)."""
+    whole-term boundaries). With `replacement`, every touched proposal carries
+    it (dashboard replace-all: "physically change every X into Y" on
+    replace-mode export)."""
     from redactor.models import Category, Source, TextSpan
     from redactor.detection.watchlist import find_term_occurrences
 
     kind, text = _canonical_text(store, doc_id)
     created: list[Proposal] = []
+    changed: list[Proposal] = []
     with store.lock(doc_id):
         state = store.load(doc_id)
-        covered = [
-            (p.span.start, p.span.end) for p in state.proposals if p.span is not None
+        occurrences = find_term_occurrences(text, query)
+        by_range: dict[tuple[int, int], list[Proposal]] = {}
+        for p in state.proposals:
+            if p.span is not None:
+                by_range.setdefault((p.span.start, p.span.end), []).append(p)
+        accepted = [
+            (p.span.start, p.span.end)
+            for p in state.proposals
+            if p.span is not None and p.status is ProposalStatus.ACCEPTED
         ]
-        new_ranges = [
-            (start, end)
-            for start, end in find_term_occurrences(text, query)
-            if not any(s <= start and e >= end for s, e in covered)
-        ]
+        new_ranges: list[tuple[int, int]] = []
+        for start, end in occurrences:
+            same = by_range.get((start, end), [])
+            if same:
+                for p in same:
+                    touched = False
+                    if p.status is not ProposalStatus.ACCEPTED:
+                        p.status = ProposalStatus.ACCEPTED
+                        touched = True
+                    if replacement is not None and p.replacement != replacement:
+                        p.replacement = replacement
+                        touched = True
+                    if touched:
+                        changed.append(p)
+                continue
+            if any(s <= start and e >= end for s, e in accepted):
+                continue
+            new_ranges.append((start, end))
         boxes_per = _boxes_for_ranges(store, doc_id, kind, text, new_ranges)
         for (start, end), boxes in zip(new_ranges, boxes_per):
             if kind not in OFFICE_KINDS and not boxes:
@@ -456,7 +483,7 @@ def redact_text_everywhere(
             created.extend(extras)
         state.proposals.extend(created)
         store.save(doc_id, state)
-    return created
+    return changed + created
 
 
 class ExportRefused(Exception):
@@ -614,21 +641,65 @@ def build_alias_map(state: DocumentState, *, doc=None) -> dict[str, str]:
     return alias_map
 
 
+def wiped_pages(state: DocumentState) -> set[int]:
+    """Pages an accepted whole-page redaction removes entirely."""
+    return {
+        box.page
+        for p in state.proposals
+        if p.status is ProposalStatus.ACCEPTED and p.scope == "page"
+        for box in p.boxes
+    }
+
+
+def _visible_boxes(p: Proposal, wiped: set[int]) -> list[RedactionBox]:
+    """A wiped page keeps only its own page box; other boxes there are moot."""
+    if p.scope == "page":
+        return p.boxes
+    return [box for box in p.boxes if box.page not in wiped]
+
+
+def image_layer_ids(state: DocumentState) -> set[str]:
+    """Accepted proposals whose content is pixels, not text: whole-image and
+    whole-page regions, and anything on an OCR'd scanned page. Replace style
+    never types a stand-in onto pixels — these always render as Label."""
+    ocr_pages = {s.page for s in state.meta.scanned_pages if s.ocr_used}
+    return {
+        p.id
+        for p in state.proposals
+        if p.status is ProposalStatus.ACCEPTED
+        and (p.scope is not None
+             or any(b.page in ocr_pages for b in p.boxes)
+             or (p.span is not None and Source.OCR in p.span.sources))
+    }
+
+
+def proposal_label(p: Proposal, alias_map: dict[str, str]) -> str | None:
+    """Label text for one accepted proposal in Label style."""
+    if p.scope in REGION_LABELS:
+        return REGION_LABELS[p.scope]
+    if p.span is not None:
+        return alias_map.get(p.span.text)
+    return "Redacted"
+
+
 def _labeled_boxes(
-    state: DocumentState, alias_map: dict[str, str] | None, *, doc=None
+    state: DocumentState, alias_map: dict[str, str] | None, *, doc=None,
+    only: set[str] | None = None,
 ) -> list[tuple[RedactionBox, str | None]]:
     out: list[tuple[RedactionBox, str | None]] = []
+    wiped = wiped_pages(state)
     for p in state.proposals:
         if p.status is not ProposalStatus.ACCEPTED:
             continue
-        label = None
-        if alias_map is not None:
-            label = alias_map.get(p.span.text) if p.span else "Redacted"
+        if only is not None and p.id not in only:
+            continue
+        boxes = _visible_boxes(p, wiped)
+        label = proposal_label(p, alias_map) if alias_map is not None else None
         anchors = []
         if label:
-            anchors = [_text_anchor([box for box in p.boxes if box.page == page], label, maximum=7, doc=doc)
-                       for page in sorted({box.page for box in p.boxes})]
-        out.extend((box, label if box in anchors else None) for box in p.boxes)
+            anchors = [_text_anchor([box for box in boxes if box.page == page], label, maximum=7, doc=doc)
+                       for page in sorted({box.page for box in boxes})]
+        out.extend((box, label if box in anchors else None) for box in boxes)
     return out
 
 
@@ -666,11 +737,16 @@ def build_replacement_map(
 def _replacement_items(
     state: DocumentState, replacement_map: dict[str, str | None]
 ) -> list[tuple[list[RedactionBox], str | None]]:
-    return [
-        (p.boxes, replacement_map.get(p.id))
-        for p in state.proposals
-        if p.status is ProposalStatus.ACCEPTED and p.boxes
-    ]
+    wiped = wiped_pages(state)
+    images = image_layer_ids(state)
+    items = []
+    for p in state.proposals:
+        if p.status is not ProposalStatus.ACCEPTED or p.id in images:
+            continue
+        boxes = _visible_boxes(p, wiped)
+        if boxes:
+            items.append((boxes, replacement_map.get(p.id)))
+    return items
 
 
 def _render(
@@ -680,28 +756,71 @@ def _render(
 
     Returns (alias_map, inserted_texts, replacement_map); empties where not
     applicable. Raises ExportRefused("no_redactions") when nothing is accepted.
+    Whole-page redactions first swap the page for a blank one. In Replace
+    style, image content (scans, whole images, whole pages) is drawn as Label.
     """
-    if mode == "replace":
-        replacement_map = build_replacement_map(state, get_vault())
-        items = _replacement_items(state, replacement_map)
-        if not items:
-            raise ExportRefused("no_redactions", "No accepted redactions to apply.")
+    import fitz
+    import tempfile
+
+    if not any(p.status is ProposalStatus.ACCEPTED and p.boxes for p in state.proposals):
+        raise ExportRefused("no_redactions", "No accepted redactions to apply.")
+    with tempfile.TemporaryDirectory(prefix="blackbar-render-", dir=out.parent) as tmp:
+        wiped = wiped_pages(state)
+        if wiped:
+            from redactor.pdf.redact import wipe_pages
+
+            wiped_src = Path(tmp) / "wiped.pdf"
+            wipe_pages(src, wiped, wiped_src)
+            src = wiped_src
+        if mode == "replace":
+            replacement_map = image_free_replacement_map(state)
+            items = _replacement_items(state, replacement_map)
+            images = image_layer_ids(state)
+            alias_map: dict[str, str] = {}
+            try:
+                if images:
+                    with fitz.open(src) as doc:
+                        alias_map = image_alias_map(state, doc=doc)
+                        labeled = _labeled_boxes(state, alias_map, doc=doc, only=images)
+                    if labeled:
+                        labeled_src = Path(tmp) / "labeled.pdf"
+                        apply_redactions(src, labeled, labeled_src)
+                        src = labeled_src
+                inserted = apply_replacements(src, items, out)
+            except TextInsertionError as exc:
+                raise ExportRefused("replacement_does_not_fit", str(exc)) from exc
+            return alias_map, inserted, replacement_map
         try:
-            inserted = apply_replacements(src, items, out)
+            with fitz.open(src) as doc:
+                alias_map = build_alias_map(state, doc=doc) if mode == "label" else None
+                labeled = _labeled_boxes(state, alias_map, doc=doc)
+            if not labeled:
+                raise ExportRefused("no_redactions", "No accepted redactions to apply.")
+            apply_redactions(src, labeled, out)
         except TextInsertionError as exc:
             raise ExportRefused("replacement_does_not_fit", str(exc)) from exc
-        return {}, inserted, replacement_map
-    import fitz
-    try:
-        with fitz.open(src) as doc:
-            alias_map = build_alias_map(state, doc=doc) if mode == "label" else None
-            labeled = _labeled_boxes(state, alias_map, doc=doc)
-        if not labeled:
-            raise ExportRefused("no_redactions", "No accepted redactions to apply.")
-        apply_redactions(src, labeled, out)
-    except TextInsertionError as exc:
-        raise ExportRefused("replacement_does_not_fit", str(exc)) from exc
-    return alias_map or {}, [], {}
+        return alias_map or {}, [], {}
+
+
+IMAGE_LABEL_NOTE = (
+    "Images and scanned pages use Label in Replace style: stand-in text is "
+    "never typed onto pixels."
+)
+
+
+def image_free_replacement_map(state: DocumentState) -> dict[str, str | None]:
+    """Replace-style stand-ins, leaving out image content (drawn as Label)."""
+    images = image_layer_ids(state)
+    return {pid: text for pid, text in build_replacement_map(state, get_vault()).items()
+            if pid not in images}
+
+
+def image_alias_map(state: DocumentState, *, doc=None) -> dict[str, str]:
+    """Label-style aliases for the image-content proposals of a Replace export,
+    numbered exactly as a Label export would number them."""
+    images = image_layer_ids(state)
+    surfaces = {p.span.text for p in state.proposals if p.id in images and p.span is not None}
+    return {text: label for text, label in build_alias_map(state, doc=doc).items() if text in surfaces}
 
 
 def build_preview(store: SessionStore, doc_id: str, mode: str = "box") -> Path:
@@ -905,7 +1024,9 @@ def _export_document(
         for text, count in accepted_counts.items()
     ]
     result = verify_redaction(store.original_pdf(doc_id), out, requirements)
-    ocr_page_idxs = [s.page for s in state.meta.scanned_pages if s.ocr_used]
+    wiped = wiped_pages(state)
+    # Wiped pages hold no source content any more; they get their own check below.
+    ocr_page_idxs = [s.page for s in state.meta.scanned_pages if s.ocr_used and s.page not in wiped]
     raster_pages: list[int] = []
     embedded_image_ocr_pages: list[int] = []
     if result.safe and ocr_page_idxs:
@@ -1006,13 +1127,22 @@ def _export_document(
             locations = [_text_anchor(boxes, replacement, doc=doc) for boxes, replacement in _replacement_items(state, replacement_map)
                          if replacement is not None]
         result = _verify_replacements_present(out, inserted, result, locations=locations)
-    if result.safe and mode == "label":
+    if result.safe and mode in {"label", "replace"}:
         import fitz
+        only = image_layer_ids(state) if mode == "replace" else None
         with fitz.open(out) as doc:
             labeled = [(box, label) for box, label in merge_collinear_boxes(
-                _labeled_boxes(state, alias_map, doc=doc)) if label]
-        result = _verify_replacements_present(out, [label for box, label in labeled], result,
-                                              locations=[box for box, label in labeled])
+                _labeled_boxes(state, alias_map, doc=doc, only=only)) if label]
+        if labeled:
+            result = _verify_replacements_present(out, [label for box, label in labeled], result,
+                                                  locations=[box for box, label in labeled])
+    if result.safe and wiped:
+        from redactor.pdf.redact import verify_wiped_pages
+
+        allowed = {box.page: REGION_LABELS["page"] for p in state.proposals
+                   if p.status is ProposalStatus.ACCEPTED and p.scope == "page"
+                   for box in p.boxes} if mode != "box" else {}
+        result = verify_wiped_pages(out, wiped, allowed)
     if not result.safe:
         out.unlink(missing_ok=True)
         raise ExportRefused(
@@ -1043,6 +1173,10 @@ def _export_document(
             "written next to this manifest. It contains the original sensitive "
             "values — never share it with the redacted file."
         )
+        if image_layer_ids(state):
+            notes.append(IMAGE_LABEL_NOTE)
+    if wiped:
+        notes.append(f"Whole page(s) {sorted(p + 1 for p in wiped)} were removed and replaced by a blank black page.")
     if unattended_accept_all:
         notes.append(
             "Unattended accept-all export (CLI): every proposal was accepted "
@@ -1103,7 +1237,7 @@ def _refuse_replacement_collisions(state: DocumentState) -> None:
         for p in state.proposals
         if p.status is ProposalStatus.ACCEPTED and p.span
     ]
-    replacements = build_replacement_map(state, get_vault())
+    replacements = image_free_replacement_map(state)
     for p in state.proposals:
         if p.status is not ProposalStatus.ACCEPTED:
             continue

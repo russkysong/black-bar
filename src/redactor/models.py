@@ -109,6 +109,16 @@ class Proposal(BaseModel):
     boxes: list[RedactionBox]
     status: ProposalStatus = ProposalStatus.PROPOSED
     replacement: str | None = None
+    # Whole-region redaction: "image" wipes one whole picture, "page" wipes a
+    # whole PDF page. None = ordinary span or hand-drawn box.
+    scope: str | None = None
+    # Office files only: the media part (e.g. "word/media/image1.png") a
+    # whole-image redaction targets. Office images have no review-PDF box.
+    part: str | None = None
+
+
+# Label drawn on a whole-region redaction in Label and Replace styles.
+REGION_LABELS = {"image": "Image redacted", "page": "Page redacted"}
 
 
 class ScannedPage(BaseModel):

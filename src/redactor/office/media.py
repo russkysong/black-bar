@@ -9,8 +9,8 @@ into the PDF proof — would otherwise survive in the "redacted" output.
 This module OCRs each raster image and, on export, paints solid black
 rectangles over accepted regions in the image bytes, writing the image back
 into the zip so the pixels are destroyed in both the censored file and the
-proof. Per ADR-002, image content is box-redacted regardless of the
-document's text mode.
+proof. Image content is always boxed (pixels destroyed); in Label and
+Replace styles the box carries the Label-style alias, never a stand-in.
 """
 
 from __future__ import annotations
@@ -141,18 +141,30 @@ def ocr_media(path: str | Path) -> list[ImageWord]:
     return out
 
 
+def media_size(path: str | Path, part: str) -> tuple[int, int]:
+    """Pixel (width, height) of one embedded raster image."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(read_media(path, part))) as img:
+        return img.size
+
+
 def redact_media(
     src: str | Path,
     out: str | Path,
     boxes_by_part: dict[str, list[tuple[float, float, float, float]]],
+    labels_by_part: dict[str, list[tuple[tuple[float, float, float, float], str]]] | None = None,
 ) -> int:
     """Copy src→out, painting black rectangles into the named image parts.
 
     `boxes_by_part` maps a media part name to pixel-space (x0,y0,x1,y1) rects.
+    `labels_by_part` optionally adds white label text inside chosen rects
+    (Label style), drawn after the pixels underneath are painted black.
     Untouched parts are written back byte-identical. Returns the number of
     images modified."""
     from PIL import Image, ImageDraw
 
+    labels_by_part = labels_by_part or {}
     src, out = Path(src), Path(out)
     modified = 0
     with tempfile.NamedTemporaryFile(suffix=out.suffix, dir=out.parent, delete=False) as handle:
@@ -163,7 +175,8 @@ def redact_media(
                 data = zin.read(item.filename)
                 rects = boxes_by_part.get(item.filename)
                 if rects:
-                    data = _paint_black(Image, ImageDraw, data, Path(item.filename).suffix, rects)
+                    data = _paint_black(Image, ImageDraw, data, Path(item.filename).suffix, rects,
+                                        labels_by_part.get(item.filename, []))
                     modified += 1
                 zout.writestr(item, data)
         tmp.replace(out)
@@ -173,16 +186,67 @@ def redact_media(
     return modified
 
 
-def _paint_black(Image, ImageDraw, data: bytes, suffix: str, rects) -> bytes:
+_MIN_LABEL_PX = 8
+
+
+def _label_font(size: int):
+    """The engine's CJK-capable font (Hangul + Latin), sized in pixels."""
+    import fitz
+    from PIL import ImageFont
+
+    return ImageFont.truetype(io.BytesIO(fitz.Font("cjk").buffer), size)
+
+
+def _draw_label(draw, rect, text: str, fill) -> bool:
+    """Centre `text` inside rect at the largest size that fits; False if none does."""
+    x0, y0, x1, y1 = rect
+    width, height = x1 - x0, y1 - y0
+    size = int(min(height * 0.7, 96))
+    while size >= _MIN_LABEL_PX:
+        font = _label_font(size)
+        left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+        if right - left <= width - 2 and bottom - top <= height - 2:
+            draw.text((x0 + (width - (right - left)) / 2 - left,
+                       y0 + (height - (bottom - top)) / 2 - top), text, font=font, fill=fill)
+            return True
+        size -= 1
+    return False
+
+
+def _paint_black(Image, ImageDraw, data: bytes, suffix: str, rects, labels=()) -> bytes:
     img = Image.open(io.BytesIO(data))
     fmt = img.format  # preserve the original encoding
     work = img.convert("RGB") if img.mode not in ("RGB", "L") else img
     draw = ImageDraw.Draw(work)
+    black, white = ((0, 0, 0), (255, 255, 255)) if work.mode == "RGB" else (0, 255)
     for x0, y0, x1, y1 in rects:
-        draw.rectangle([x0, y0, x1, y1], fill=(0, 0, 0) if work.mode == "RGB" else 0)
+        draw.rectangle([x0, y0, x1, y1], fill=black)
+    for rect, text in labels:
+        _draw_label(draw, rect, text, white)
     buf = io.BytesIO()
     save_fmt = fmt or {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG"}.get(
         suffix.lower(), "PNG"
     )
     work.save(buf, format=save_fmt)
     return buf.getvalue()
+
+
+def verify_whole_images(path: str | Path, parts: list[str], *, labeled: bool) -> list[str]:
+    """Each wiped picture must equal a freshly drawn black frame (plus its
+    label in Label style), within lossy-encoding noise. Nothing of the
+    original picture may remain."""
+    from PIL import Image, ImageChops, ImageDraw, ImageStat
+
+    from redactor.models import REGION_LABELS
+
+    leaks = []
+    for part in parts:
+        with Image.open(io.BytesIO(read_media(path, part))) as img:
+            actual = img.convert("L")
+        expected = Image.new("L", actual.size, 0)
+        if labeled:
+            _draw_label(ImageDraw.Draw(expected), (0, 0, *actual.size), REGION_LABELS["image"], 255)
+        diff = ImageStat.Stat(ImageChops.difference(actual, expected)).mean[0]
+        if diff > 6:
+            leaks.append(f"whole-image redaction: {part} still differs from a blank frame")
+    return leaks

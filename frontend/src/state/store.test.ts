@@ -222,6 +222,25 @@ describe('auto picks', () => {
   })
 })
 
+describe('searchAndRedact', () => {
+  it('accepts an existing suggestion in place instead of adding a duplicate row', async () => {
+    const open = proposal('one', 'jurisdiction', 'proposed')
+    const other = proposal('two', 'person', 'rejected')
+    useStore.setState({ docId: 'doc', proposals: [open, other] })
+    vi.spyOn(api, 'styleLabels').mockResolvedValue({ labels: {} } as never)
+    vi.spyOn(api, 'redactText').mockResolvedValue({
+      proposals: [{ ...open, status: 'accepted' }, proposal('new', 'other', 'accepted')],
+      matched: 2,
+    })
+    const result = await useStore.getState().searchAndRedact('Russia')
+    expect(result).toEqual({ changed: 2, matched: 2 })
+    const rows = useStore.getState().proposals
+    expect(rows.map((p) => p.id)).toEqual(['one', 'two', 'new'])
+    expect(rows[0].status).toBe('accepted')
+    expect(rows[1].status).toBe('rejected')
+  })
+})
+
 describe('export invalidation', () => {
   const exported: ExportResponse = {
     extraction_safe: true, redacted_url: '/old.pdf', manifest_url: '/manifest.json',
@@ -236,7 +255,7 @@ describe('export invalidation', () => {
       vi.spyOn(api, 'patchProposalsBulk').mockResolvedValue({ proposals: [p] })
       vi.spyOn(api, 'deleteProposal').mockResolvedValue({ deleted: p.id })
       vi.spyOn(api, 'addBox').mockResolvedValue({ ...p, id: 'two', span: null })
-      vi.spyOn(api, 'redactText').mockResolvedValue({ proposals: [{ ...p, id: 'two' }] })
+      vi.spyOn(api, 'redactText').mockResolvedValue({ proposals: [{ ...p, id: 'two' }], matched: 1 })
       const s = useStore.getState()
       switch (change) {
         case 'status': await s.setStatus(p.id, 'rejected'); break

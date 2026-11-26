@@ -25,12 +25,16 @@ from redactor.api.schemas import (
     DocumentResponse,
     ExportRequest,
     ExportResponse,
+    ImageRegion,
+    ImageRegionsResponse,
     JobStatus,
     PreviewRequest,
     ProposalBulkPatch,
     ProposalList,
     ProposalPatch,
     RedactTextRequest,
+    RedactTextResponse,
+    RegionCreate,
     SearchResponse,
     StyleLabelsResponse,
     Watchlist,
@@ -313,6 +317,8 @@ def patch_proposal(
         if patch.boxes is not None:
             if not patch.boxes:
                 raise HTTPException(400, "a proposal needs at least one box")
+            if proposal.scope is not None:
+                raise HTTPException(400, "a whole image or page redaction cannot be resized")
             update["boxes"] = patch.boxes
         if patch.replacement is not None:
             # empty string clears the override back to the vault default
@@ -363,6 +369,101 @@ def add_manual_box(request: Request, doc_id: str, box: BoxCreate) -> Proposal:
     return proposal
 
 
+def _image_regions(store: SessionStore, state) -> list[ImageRegion]:
+    """Pictures in the uploaded file, in a stable order (index = position)."""
+    if state.meta.kind == "pdf":
+        from redactor.pdf.redact import pdf_image_regions
+
+        return [ImageRegion(index=i, **box.model_dump())
+                for i, box in enumerate(pdf_image_regions(store.original_pdf(state.meta.id)))]
+    from redactor.office.registry import ZIP_OFFICE_KINDS
+
+    if state.meta.kind not in ZIP_OFFICE_KINDS:
+        return []
+    from redactor.office.media import list_media, media_size
+
+    src = store.original_office(state.meta.id, state.meta.kind)
+    out = []
+    for part in list_media(src):
+        try:
+            width, height = media_size(src, part)
+        except Exception:
+            continue  # an unreadable picture cannot be painted out either
+        out.append(ImageRegion(index=len(out), part=part, width=width, height=height))
+    return out
+
+
+@router.get("/documents/{doc_id}/images", response_model=ImageRegionsResponse)
+def list_images(request: Request, doc_id: str) -> ImageRegionsResponse:
+    store = _store(request)
+    return ImageRegionsResponse(images=_image_regions(store, _state_or_404(store, doc_id)))
+
+
+@router.get("/documents/{doc_id}/images/{index}/file")
+def get_image_file(request: Request, doc_id: str, index: int) -> StreamingResponse:
+    """The original bytes of one office picture, for the review thumbnail."""
+    store = _store(request)
+    state = _state_or_404(store, doc_id)
+    images = _image_regions(store, state)
+    if not 0 <= index < len(images) or images[index].part is None:
+        raise HTTPException(404, "no such image")
+    from mimetypes import guess_type
+
+    from redactor.office.media import read_media
+
+    part = images[index].part
+    data = read_media(store.original_office(doc_id, state.meta.kind), part)
+    return StreamingResponse(iter([data]), media_type=guess_type(part)[0] or "application/octet-stream",
+                             headers={"Cache-Control": "no-store"})
+
+
+@router.post("/documents/{doc_id}/regions", response_model=Proposal)
+def add_region(request: Request, doc_id: str, body: RegionCreate) -> Proposal:
+    """Redact one whole picture or one whole PDF page. The server computes the
+    rectangle from the file itself; a client never supplies it."""
+    import uuid
+
+    store = _store(request)
+    state = _state_or_404(store, doc_id)
+    if body.scope == "page":
+        if state.meta.kind != "pdf":
+            raise HTTPException(400, "whole-page redaction is for PDF and image uploads only")
+        if body.page is None or not 0 <= body.page < state.meta.page_count:
+            raise HTTPException(400, "page out of range")
+        width, height = state.meta.page_sizes[body.page]
+        boxes = [RedactionBox(page=body.page, x0=0, y0=0, x1=width, y1=height)]
+        part = None
+    elif body.scope == "image":
+        images = _image_regions(store, state)
+        if body.image is None or not 0 <= body.image < len(images):
+            raise HTTPException(400, "image out of range")
+        image = images[body.image]
+        part = image.part
+        boxes = [] if part else [RedactionBox(page=image.page, x0=image.x0, y0=image.y0,
+                                              x1=image.x1, y1=image.y1)]
+    else:
+        raise HTTPException(400, "scope must be page or image")
+    with store.lock(doc_id):
+        fresh = store.load(doc_id)
+        existing = next((p for p in fresh.proposals if p.scope == body.scope
+                         and p.part == part and p.boxes == boxes), None)
+        if existing is not None:
+            existing.status = ProposalStatus.ACCEPTED
+            store.save(doc_id, fresh)
+            return existing
+        proposal = Proposal(
+            id=uuid.uuid4().hex[:10],
+            span=None,
+            boxes=boxes,
+            status=ProposalStatus.ACCEPTED,  # the user chose it — it's a decision
+            scope=body.scope,
+            part=part,
+        )
+        fresh.proposals.append(proposal)
+        store.save(doc_id, fresh)
+    return proposal
+
+
 # --- preview & export ----------------------------------------------------------
 
 
@@ -378,19 +479,27 @@ def style_labels(request: Request, doc_id: str, mode: str = "box") -> StyleLabel
         raise HTTPException(400, "mode must be box, label, or replace")
     if mode == "box":
         return StyleLabelsResponse(mode=mode, labels={})
-    from redactor.service import build_alias_map, build_replacement_map, get_vault
+    from redactor.service import (
+        build_alias_map, image_free_replacement_map, image_layer_ids, proposal_label,
+    )
 
     labels: dict[str, str] = {}
-    if mode == "label":
-        alias_map = build_alias_map(state)
-        for p in state.proposals:
-            if p.status is not ProposalStatus.ACCEPTED or p.span is None:
-                continue
-            text = alias_map.get(p.span.text)
-            if text:
-                labels[p.id] = text
-    else:
-        for pid, text in build_replacement_map(state, get_vault()).items():
+    alias_map = build_alias_map(state)
+    # Label style everywhere; Replace style for text only — image content
+    # (scans, pictures, whole pages) keeps its Label-style alias.
+    label_ids = image_layer_ids(state) if mode == "replace" else None
+    for p in state.proposals:
+        if p.status is not ProposalStatus.ACCEPTED:
+            continue
+        if label_ids is not None and p.id not in label_ids:
+            continue
+        if p.span is None and p.scope is None:
+            continue
+        text = proposal_label(p, alias_map)
+        if text:
+            labels[p.id] = text
+    if mode == "replace":
+        for pid, text in image_free_replacement_map(state).items():
             if text:
                 labels[pid] = text
     return StyleLabelsResponse(mode=mode, labels=labels)
@@ -428,19 +537,20 @@ def search(request: Request, doc_id: str, q: str) -> SearchResponse:
     return SearchResponse(query=q, matches=service.search_text(store, doc_id, q.strip()))
 
 
-@router.post("/documents/{doc_id}/redact-text", response_model=ProposalList)
-def redact_text(request: Request, doc_id: str, body: RedactTextRequest) -> ProposalList:
+@router.post("/documents/{doc_id}/redact-text", response_model=RedactTextResponse)
+def redact_text(request: Request, doc_id: str, body: RedactTextRequest) -> RedactTextResponse:
     store = _store(request)
     _state_or_404(store, doc_id)
     if len(body.text.strip()) < 2:
         raise HTTPException(400, "text too short")
-    created = service.redact_text_everywhere(
+    touched = service.redact_text_everywhere(
         store,
         doc_id,
         body.text.strip(),
         replacement=(body.replacement or "").strip() or None,
     )
-    return ProposalList(proposals=created)
+    matched = len(service.search_text(store, doc_id, body.text.strip()))
+    return RedactTextResponse(proposals=touched, matched=matched)
 
 
 # --- watchlist -------------------------------------------------------------------

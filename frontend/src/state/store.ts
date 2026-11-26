@@ -3,7 +3,7 @@ import { api, ApiError } from '../api/client'
 import { legacyFormatMessage, userFacingApiError } from '../lib/uploadError'
 import type {
   ConfigResponse, DetectionLevel, DetectionState, DocumentMeta, ExportMode,
-  ExportRefusal, ExportResponse, Proposal, ProposalStatus, RedactionBox,
+  ExportRefusal, ExportResponse, ImageRegion, Proposal, ProposalStatus, RedactionBox,
 } from '../types'
 
 const POLL_MS = 750
@@ -66,7 +66,9 @@ export interface AppState {
   newDocument: () => Promise<void>
   /** Run detection. Default standard (high precision). Thorough is opt-in. */
   startDetection: (level?: DetectionLevel) => Promise<void>
-  searchAndRedact: (text: string, replacement?: string) => Promise<number>
+  /** Redact every occurrence. `changed` counts new or newly accepted rows;
+   * `matched` counts occurrences in the document, already-redacted included. */
+  searchAndRedact: (text: string, replacement?: string) => Promise<{ changed: number; matched: number }>
   watchlist: string[]
   loadWatchlist: () => Promise<void>
   saveWatchlist: (terms: string[]) => Promise<void>
@@ -98,6 +100,11 @@ export interface AppState {
   updateBoxes: (id: string, boxes: RedactionBox[]) => Promise<void>
   removeProposal: (id: string) => Promise<void>
   addBox: (box: RedactionBox) => Promise<void>
+  /** Pictures in the file a whole-image redaction can target. */
+  images: ImageRegion[]
+  loadImages: () => Promise<void>
+  /** Redact one whole picture (by image index) or one whole PDF page. */
+  addRegion: (region: { scope: 'page'; page: number } | { scope: 'image'; image: number }) => Promise<void>
   makePreview: () => Promise<void>
   doExport: (acknowledgeScanned?: boolean, requireAllReviewed?: boolean) => Promise<void>
   loadConfig: () => Promise<void>
@@ -200,6 +207,7 @@ export const useStore = create<AppState>((set, get) => {
     error: null,
     notice: null,
     officeDrawAttempt: 0,
+    images: [],
     detectionStartedAt: null,
     detectionEstimateSec: null,
     reviewOrder: initialOrder(),
@@ -269,6 +277,7 @@ export const useStore = create<AppState>((set, get) => {
           detectionStartedAt: Date.now(),
           detectionEstimateSec: estimate,
         })
+        void get().loadImages()
         // Auto-scan: Standard (high precision). Thorough is opt-in via Find more.
         await get().startDetection('standard')
       } catch (e) {
@@ -295,8 +304,10 @@ export const useStore = create<AppState>((set, get) => {
           exportInfo: null,
           styleLabels: {},
           notice: 'Session restored',
+          images: [],
         })
         void get().refreshStyleLabels()
+        void get().loadImages()
         return true
       } catch {
         window.location.hash = ''
@@ -331,6 +342,7 @@ export const useStore = create<AppState>((set, get) => {
         exportInfo: null,
         exportRefusal: null,
         styleLabels: {},
+        images: [],
         exportMode: 'box',
         busy: null,
         error: null,
@@ -389,18 +401,25 @@ export const useStore = create<AppState>((set, get) => {
 
     searchAndRedact: async (text, replacement) => {
       const { docId } = get()
-      if (!docId) return 0
+      if (!docId) return { changed: 0, matched: 0 }
       beginReviewChange()
       try {
-        const { proposals } = await api.redactText(docId, text, replacement)
-        set((s) => ({
-          previewStale: proposals.length > 0 ? true : s.previewStale,
-          proposals: [...s.proposals, ...proposals],
-        }))
-        return proposals.length
+        const { proposals, matched } = await api.redactText(docId, text, replacement)
+        // Existing suggestions come back accepted: replace them in place.
+        const byId = new Map(proposals.map((p) => [p.id, p]))
+        set((s) => {
+          const kept = s.proposals.map((p) => byId.get(p.id) ?? p)
+          const known = new Set(s.proposals.map((p) => p.id))
+          return {
+            previewStale: proposals.length > 0 ? true : s.previewStale,
+            proposals: [...kept, ...proposals.filter((p) => !known.has(p.id))],
+          }
+        })
+        if (proposals.length > 0) await get().refreshStyleLabels()
+        return { changed: proposals.length, matched: matched ?? proposals.length }
       } catch (e) {
         fail(e)
-        return 0
+        return { changed: 0, matched: 0 }
       } finally {
         endReviewChange()
       }
@@ -621,6 +640,38 @@ export const useStore = create<AppState>((set, get) => {
           proposals: [...s.proposals, proposal],
           selectedId: proposal.id,
         }))
+      } catch (e) {
+        fail(e)
+      } finally {
+        endReviewChange()
+      }
+    },
+
+    loadImages: async () => {
+      const { docId } = get()
+      if (!docId) return
+      try {
+        const { images } = await api.images(docId)
+        if (get().docId === docId) set({ images })
+      } catch {
+        if (get().docId === docId) set({ images: [] })  // the actions just stay hidden
+      }
+    },
+
+    addRegion: async (region) => {
+      const { docId } = get()
+      if (!docId) return
+      beginReviewChange()
+      try {
+        const proposal = await api.addRegion(docId, region)
+        set((s) => ({
+          previewStale: true,
+          proposals: s.proposals.some((p) => p.id === proposal.id)
+            ? s.proposals.map((p) => (p.id === proposal.id ? proposal : p))
+            : [...s.proposals, proposal],
+          selectedId: proposal.id,
+        }))
+        await get().refreshStyleLabels()
       } catch (e) {
         fail(e)
       } finally {

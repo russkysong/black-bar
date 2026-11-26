@@ -120,3 +120,51 @@ def test_search_korean_date_with_from_until_particles():
     text = "계약기간: 2026년 2월 23일부터 2026년 12월 31일까지"
     assert find_term_occurrences(text, "2026년 2월 23일") == [(6, 18)]
     assert find_term_occurrences(text, "2026년 12월 31일") == [(21, 34)]
+
+
+def _pdf_doc(client, lines):
+    doc = fitz.open()
+    page = doc.new_page()
+    for i, line in enumerate(lines):
+        page.insert_text((72, 72 + 18 * i), line)
+    raw = doc.tobytes()
+    doc.close()
+    up = client.post("/api/v1/documents", files={"file": ("russia.pdf", raw, "application/pdf")})
+    assert up.status_code == 200, up.text
+    return up.json()["meta"]["id"]
+
+
+def test_redact_all_accepts_occurrences_that_already_have_suggestions(client):
+    """'Redact all' means every occurrence ends up redacted.
+
+    An occurrence the detector already suggested (open) or that the user
+    rejected earlier used to be skipped, so it stayed unredacted.
+    """
+    doc_id = _pdf_doc(client, [
+        "This MOU is governed by the laws of Russia.",
+        "SoKia Ltd. exists under the laws of Russia.",
+        "Delivery to Russia within ten days.",
+    ])
+    service.run_detection(client.app.state.store, doc_id)
+    proposals = client.get(f"/api/v1/documents/{doc_id}/proposals").json()["proposals"]
+    suggested = [p for p in proposals if p["span"] and p["span"]["text"] == "Russia"]
+    assert len(suggested) == 2, [p["span"]["text"] for p in proposals if p["span"]]
+    client.patch(f"/api/v1/documents/{doc_id}/proposals/{suggested[0]['id']}",
+                 json={"status": "rejected"})
+
+    resp = client.post(f"/api/v1/documents/{doc_id}/redact-text", json={"text": "Russia"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["matched"] == 3
+    assert len(body["proposals"]) == 3
+    assert all(p["status"] == "accepted" for p in body["proposals"])
+
+    after = client.get(f"/api/v1/documents/{doc_id}/proposals").json()["proposals"]
+    russia = [p for p in after if p["span"] and p["span"]["text"] == "Russia"]
+    # Existing suggestions are reused, not duplicated.
+    assert len(russia) == 3
+    assert all(p["status"] == "accepted" for p in russia)
+
+    # Running it again changes nothing and still reports the matches.
+    again = client.post(f"/api/v1/documents/{doc_id}/redact-text", json={"text": "Russia"}).json()
+    assert again["matched"] == 3 and again["proposals"] == []

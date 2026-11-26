@@ -3,6 +3,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { Proposal } from '../../types'
 import { textRunsFromPdfContent, type PageTextRun } from '../../lib/pageTextStyle'
 import { OverlayLayer } from './OverlayLayer'
+import { RegionActions } from './RegionActions'
 
 /**
  * One page: a lazily-rendered canvas plus the interactive overlay.
@@ -87,6 +88,7 @@ export const PageView = memo(function PageView({
         pageProposals={pageProposals}
         textRuns={textRuns}
       />
+      <RegionActions pageNo={pageNo} scale={scale} />
     </div>
   )
 })

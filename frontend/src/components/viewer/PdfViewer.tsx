@@ -107,10 +107,10 @@ export function PdfViewer() {
             [
               { value: 'box' as const, label: 'Black out' },
               { value: 'label' as const, label: 'Label' },
-              { value: 'replace' as const, label: 'Replace' },
+              { value: 'replace' as const, label: 'Replace', title: 'Replace: stand-in text. Pictures and scans use Label.' },
             ]
           ).map((m) => (
-            <label key={m.value} className="segment" title={m.label}>
+            <label key={m.value} className="segment" title={'title' in m ? m.title : m.label}>
               <input
                 type="radio"
                 name="viewer-export-mode"

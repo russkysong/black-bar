@@ -5,6 +5,7 @@ import type { PixelRect } from '../../lib/coords'
 import { fitOverlayText, preferredFontSize, splitAcrossBoxes } from '../../lib/fitOverlayText'
 import { styleForBox, type PageTextRun } from '../../lib/pageTextStyle'
 import { useStore } from '../../state/store'
+import { isImageContent, regionTitle } from '../../lib/regions'
 import type { Proposal } from '../../types'
 
 const MIN_DRAW_PX = 6
@@ -46,6 +47,7 @@ export const OverlayLayer = memo(function OverlayLayer({
   const noteOfficeDrawAttempt = useStore((s) => s.noteOfficeDrawAttempt)
   const styleLabels = useStore((s) => s.styleLabels)
   const exportMode = useStore((s) => s.exportMode)
+  const meta = useStore((s) => s.meta)
   const drawable = kind == null || kind === 'pdf'
   const layerRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<DragState | null>(null)
@@ -148,7 +150,7 @@ export const OverlayLayer = memo(function OverlayLayer({
           return (
             <div
               key={`${p.id}:${boxIndex}`}
-              className={`${boxClass(p, selected, styled, exportMode)}${styled && !styleText ? ' style-empty' : ''}`}
+              className={`${boxClass(p, selected, styled, exportMode, isImageContent(p, meta))}${styled && !styleText ? ' style-empty' : ''}`}
               style={{
                 left: px.left,
                 top: px.top,
@@ -161,10 +163,10 @@ export const OverlayLayer = memo(function OverlayLayer({
               }}
               title={
                 fullText
-                  ? `${fullText} ← ${p.span ? p.span.text : 'manual redaction'}`
+                  ? `${fullText} ← ${p.span ? p.span.text : regionTitle(p)}`
                   : p.span
                     ? `${p.span.category}: ${p.span.text}`
-                    : 'manual redaction'
+                    : p.scope ? regionTitle(p) : 'manual redaction'
               }
             >
               {styleText && fitted && (
@@ -175,7 +177,7 @@ export const OverlayLayer = memo(function OverlayLayer({
                   boxWidth={px.width}
                 />
               )}
-              {selected &&
+              {selected && !p.scope &&
                 HANDLES.map((handle) => (
                   <div
                     key={handle}
@@ -241,6 +243,7 @@ function boxClass(
   selected: boolean,
   styled: boolean,
   exportMode: string,
+  imageContent: boolean,
 ): string {
   const status = p.status === 'accepted' ? 'accepted' : 'proposed'
   // A high-sensitivity box (checksummed ID / email / phone) gets a distinct
@@ -248,12 +251,17 @@ function boxClass(
   // accept. `review` boxes (date_operative) are detected-but-not-auto-redacted.
   const sens = p.span?.sensitivity
   const sensClass = sens && sens !== 'medium' ? ` sensitivity-${sens}` : ''
+  // Image content keeps the Label look even in Replace style; whole
+  // pictures and pages stay a solid bar with the label centred on it.
   const styleClass = styled
-    ? exportMode === 'replace'
-      ? ' style-replace'
-      : ' style-label'
+    ? p.scope
+      ? ' style-region'
+      : exportMode === 'replace' && !imageContent
+        ? ' style-replace'
+        : ' style-label'
     : ''
-  return `redaction-box ${status}${sensClass}${styleClass}${selected ? ' selected' : ''}`
+  const regionClass = p.scope ? ' region' : ''
+  return `redaction-box ${status}${sensClass}${styleClass}${regionClass}${selected ? ' selected' : ''}`
 }
 
 function computeRect(

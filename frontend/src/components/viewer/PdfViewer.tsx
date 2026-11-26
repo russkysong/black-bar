@@ -5,7 +5,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { api } from '../../api/client'
 import { indexProposalsByPage, useStore } from '../../state/store'
 import { PageView } from './PageView'
-import { IconFit, IconMinus, IconPlus } from '../icons'
+import { IconMinus, IconPlus } from '../icons'
 
 const EMPTY_PAGE_PROPOSALS: import('../../types').Proposal[] = []
 
@@ -123,9 +123,16 @@ export function PdfViewer() {
         </div>
         <div className="zoom-group" role="group" aria-label="Zoom">
           <button className="icon-btn" onClick={() => setZoom((z) => Math.max(0.4, z - 0.15))} title="Zoom out" aria-label="Zoom out original document"><IconMinus /></button>
-          <span className="zoom-label">{Math.round(zoom * 100)}%</span>
+          <button
+            className="zoom-label"
+            onClick={() => setZoom(1)}
+            disabled={zoom === 1}
+            title="Reset zoom"
+            aria-label={`Zoom ${Math.round(zoom * 100)}%, reset to 100%`}
+          >
+            {Math.round(zoom * 100)}%
+          </button>
           <button className="icon-btn" onClick={() => setZoom((z) => Math.min(3, z + 0.15))} title="Zoom in" aria-label="Zoom in original document"><IconPlus /></button>
-          <button className="icon-btn" onClick={() => setZoom(1)} title="Fit width" aria-label="Fit width"><IconFit /></button>
         </div>
       </div>
       <div className="viewer-scroll" ref={containerRef}>

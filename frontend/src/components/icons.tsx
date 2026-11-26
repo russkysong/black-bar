@@ -43,9 +43,6 @@ export const IconSearch = (p: IconProps) => (
 )
 export const IconMinus = (p: IconProps) => <Svg {...p}><path d="M3.5 8h9" /></Svg>
 export const IconPlus = (p: IconProps) => <Svg {...p}><path d="M8 3.5v9M3.5 8h9" /></Svg>
-export const IconFit = (p: IconProps) => (
-  <Svg {...p}><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" /></Svg>
-)
 export const IconLock = (p: IconProps) => (
   <Svg {...p}><rect x="3.5" y="7" width="9" height="6.5" rx="1.25" /><path d="M5.5 7V5a2.5 2.5 0 015 0v2" /></Svg>
 )

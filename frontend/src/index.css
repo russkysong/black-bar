@@ -728,7 +728,12 @@ button.env-chip:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); co
 .segment input:checked + span { background: var(--panel); color: var(--ink); box-shadow: var(--shadow-sm); }
 .segment input:focus-visible + span { outline: 2px solid var(--insert); outline-offset: 1px; }
 .zoom-group { display: inline-flex; align-items: center; gap: 2px; }
-.zoom-label { font-size: 12.5px; color: var(--muted); min-width: 44px; text-align: center; }
+.zoom-label {
+  font: inherit; font-size: 12.5px; color: var(--muted); min-width: 44px; text-align: center;
+  background: none; border: 0; padding: 2px 4px; border-radius: 4px; cursor: pointer;
+}
+.zoom-label:hover:not(:disabled) { color: var(--ink); text-decoration: underline; }
+.zoom-label:disabled { cursor: default; }
 .viewer-scroll {
   flex: 1;
   min-height: 0;

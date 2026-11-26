@@ -284,7 +284,11 @@ export function ProposalList() {
       <div className="change-summary">
         <div className="change-summary-head">
           <span className="change-summary-title">
-            {reviewDone ? 'All changes reviewed' : `${counts.pending} open change${counts.pending === 1 ? '' : 's'}`}
+            {!reviewDone
+              ? `${counts.pending} open change${counts.pending === 1 ? '' : 's'}`
+              : autoRows.length > 0
+                ? `${autoRows.length} auto pick${autoRows.length === 1 ? '' : 's'} to check`
+                : 'All changes reviewed'}
           </span>
           <span className="change-summary-pct">{completePct}%</span>
         </div>

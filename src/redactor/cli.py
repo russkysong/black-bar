@@ -298,6 +298,13 @@ def _serve_options(args, settings) -> tuple[str, int, str | None, str]:
     if not args.app_mode:
         host = args.host or settings.host
         port = args.port or settings.port
+        if args.port is None and not _port_free(port):
+            preferred = port
+            port = _free_port()
+            print(
+                f"Preferred port {preferred} is in use. Using {port}.",
+                file=sys.stderr,
+            )
         browse_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
         return host, port, None, f"http://{browse_host}:{port}"
 
@@ -316,6 +323,15 @@ def _read_app_token_file(path: Path | None) -> str | None:
     if not token:
         raise ValueError("app token file is empty")
     return token
+
+
+def _port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
 
 
 def _free_port() -> int:

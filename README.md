@@ -85,7 +85,7 @@ cd frontend; npm ci; npm run build; cd ..
 .\.venv\Scripts\redactor.exe serve
 ```
 
-Open `http://127.0.0.1:8000` on either system. The Korean spaCy model enables Korean name and
+Open `http://127.0.0.1:23175` on either system. If that port is taken, the terminal prints the address that was opened. The Korean spaCy model enables Korean name and
 organization detection. For a first run, try the synthetic
 [example NDA](tests/corpus/pdf/nda_two_party.pdf).
 

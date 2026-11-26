@@ -64,7 +64,7 @@ macOS and Linux: `.venv/bin/redactor serve`
 
 Windows: `.\.venv\Scripts\redactor.exe serve`
 
-Open `http://127.0.0.1:8000`.
+Open `http://127.0.0.1:23175`. If that port is taken, the terminal prints the address that was opened.
 
 Upload → detect (starts automatically) → review → export. Prefer the **redacted PDF proof** for cloud AI. Never share the **manifest or legend**: both contain originals. The separate **verification receipt** contains no original text.
 

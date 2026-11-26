@@ -132,7 +132,8 @@ class Settings(BaseSettings):
 
     # Server
     host: str = "127.0.0.1"
-    port: int = 8000
+    # IANA 23054–23271 is unassigned, and this stays under the Linux ephemeral range.
+    port: int = 23175
     app_token_file: Path | None = None
 
 

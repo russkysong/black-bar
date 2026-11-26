@@ -5,9 +5,11 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
+    port: 23195,
+    strictPort: true,
     proxy: {
-      // Dev workflow: `vite dev` on :5173 talks to the FastAPI server on :8000.
-      '/api': 'http://127.0.0.1:8000',
+      // Dev workflow: `vite dev` on :23195 talks to the FastAPI server on :23175.
+      '/api': 'http://127.0.0.1:23175',
     },
   },
 })

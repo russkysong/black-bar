@@ -731,6 +731,7 @@ def test_config_endpoint(client):
     assert isinstance(body["tools"]["tesseract"], bool)
     assert isinstance(body["tools"]["ocr"], bool)
     assert isinstance(body["tools"]["paddleocr"], bool)
+    assert isinstance(body["tools"]["libreoffice_crash_guard"], bool)
 
 
 def test_config_does_not_smoke_libreoffice_when_backends_exclude_it(client, monkeypatch):

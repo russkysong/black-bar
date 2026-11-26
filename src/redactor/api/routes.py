@@ -38,7 +38,7 @@ from redactor.api.schemas import (
 from redactor.config import get_settings
 from redactor.models import Proposal, ProposalStatus, RedactionBox
 from redactor.ocr.engine import OcrError, ocr_available, tesseract_available
-from redactor.office.convert import ConversionError, soffice_status
+from redactor.office.convert import ConversionError, soffice_held_by_crash_guard, soffice_status
 from redactor.session.store import SessionStore
 
 router = APIRouter(prefix="/api/v1")
@@ -611,6 +611,7 @@ def get_config() -> ConfigResponse:
     return ConfigResponse(
         tools={
             "libreoffice": soffice_status()[0],
+            "libreoffice_crash_guard": soffice_held_by_crash_guard(),
             "tesseract": tesseract_available(),
             "paddleocr": paddle_available(),
             "ocr": ocr_available(),

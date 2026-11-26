@@ -665,3 +665,18 @@ def test_convert_to_pdf_refuses_legacy_doc_without_libreoffice(monkeypatch, tmp_
     src.write_bytes(b"\xd0\xcf\x11\xe0" + b"\x00" * 32)
     with pytest.raises(convert.ConversionError, match="LibreOffice is required"):
         convert.convert_to_pdf(src, tmp_path / "memo.pdf")
+
+
+def test_crash_guard_flag_separates_turned_off_from_missing(monkeypatch):
+    from redactor.office import convert as convert_mod
+
+    monkeypatch.setattr(convert_mod, "_soffice_binary_present", lambda: True)
+    monkeypatch.setattr(convert_mod, "_app_converter_allowed", lambda _b: False)
+    assert convert_mod.soffice_held_by_crash_guard() is True
+
+    monkeypatch.setattr(convert_mod, "_app_converter_allowed", lambda _b: True)
+    assert convert_mod.soffice_held_by_crash_guard() is False
+
+    monkeypatch.setattr(convert_mod, "_soffice_binary_present", lambda: False)
+    monkeypatch.setattr(convert_mod, "_app_converter_allowed", lambda _b: False)
+    assert convert_mod.soffice_held_by_crash_guard() is False

@@ -24,6 +24,15 @@ it('splits privacy from capability and warns when legacy conversion is missing',
   expect(env.label).not.toMatch(/^Local/)
 })
 
+it('says LibreOffice is turned off, not missing, when the crash guard holds it', () => {
+  const env = environmentSummary({ ocr: true, tesseract: true, libreoffice: false, libreoffice_crash_guard: true })
+  expect(env.label).toBe('OCR ready · legacy conversion off')
+  expect(env.tone).toBe('warn')
+  expect(env.detail[0]).toContain('installed but turned off')
+  expect(env.detail[0]).toContain('REDACTOR_PROOF_APP_CONVERTERS=true')
+  expect(env.detail.join(' ')).not.toContain('LibreOffice missing')
+})
+
 it('does not use a blanket green Local · ready label', () => {
   const env = environmentSummary({ ocr: true, tesseract: true, libreoffice: true })
   expect(env.label).toBe('OCR ready · legacy conversion ready')

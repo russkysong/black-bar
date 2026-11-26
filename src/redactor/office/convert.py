@@ -373,6 +373,15 @@ def _soffice_probe() -> tuple[bool, str | None]:
     return True, None
 
 
+def soffice_held_by_crash_guard() -> bool:
+    """True when LibreOffice is installed but kept off to avoid macOS crash sheets.
+
+    Lets the UI say "turned off" instead of "missing". No exec.
+    """
+    binary = _soffice_bin()
+    return _soffice_binary_present() and not _app_converter_allowed(binary)
+
+
 def _app_converter_allowed(binary: str) -> bool:
     from redactor.office.macos_crash import is_app_backed_executable
 

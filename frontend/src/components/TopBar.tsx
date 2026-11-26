@@ -12,13 +12,26 @@ export function environmentSummary(
 ): { label: string; tone: EnvTone; detail: string[] } {
   const ocrReady = localOcrReady(tools)
   const loReady = Boolean(tools.libreoffice)
+  const loGuarded = !loReady && Boolean(tools.libreoffice_crash_guard)
   const parts: string[] = []
   parts.push(ocrReady ? 'OCR ready' : 'OCR missing')
-  parts.push(loReady ? 'legacy conversion ready' : 'legacy conversion unavailable')
+  parts.push(
+    loReady
+      ? 'legacy conversion ready'
+      : loGuarded
+        ? 'legacy conversion off'
+        : 'legacy conversion unavailable',
+  )
 
   const detail: string[] = []
   if (loReady) {
     detail.push('LibreOffice ready for .doc / .hwp')
+  } else if (loGuarded) {
+    detail.push(
+      'LibreOffice is installed but turned off, so macOS does not show "soffice quit unexpectedly" dialogs. ' +
+        'Save older Word/Hangul files (.doc / .hwp) as .docx, .hwpx or PDF before upload. ' +
+        'To turn it on anyway, set REDACTOR_PROOF_APP_CONVERTERS=true and restart the app.',
+    )
   } else {
     detail.push(
       'LibreOffice missing — save older Word/Hangul files (.doc / .hwp) as .docx, .hwpx or PDF before upload. ' +
@@ -106,8 +119,14 @@ export function TopBar() {
   const reviewState: StepState =
     !hasResults ? 'todo' : proposals.length > 0 && counts.pending === 0 ? 'done' : 'active'
   const exportState: StepState = exportInfo ? 'done' : reviewState === 'done' ? 'active' : 'todo'
-  const missing = [!localOcrReady(tools) && 'OCR', !tools.libreoffice && 'LibreOffice'].filter(Boolean)
-  const envShort = env.tone === 'ok' ? 'Tools ready' : `${missing.join(' + ')} missing`
+  const loGuarded = !tools.libreoffice && Boolean(tools.libreoffice_crash_guard)
+  const missing = [!localOcrReady(tools) && 'OCR', !tools.libreoffice && !loGuarded && 'LibreOffice'].filter(Boolean)
+  const envShort =
+    env.tone === 'ok'
+      ? 'Tools ready'
+      : [missing.length > 0 && `${missing.join(' + ')} missing`, loGuarded && 'LibreOffice off']
+          .filter(Boolean)
+          .join(' · ')
 
   return (
     <header className="topbar">

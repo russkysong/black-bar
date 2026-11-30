@@ -431,6 +431,12 @@ _RULES: list[_Rule] = [
           rf"\b((?:{_KO_ROMAN_SURNAME}),[ \t]+[A-Z][a-z]{{3,11}})\b",
           Category.PERSON, confidence=0.9,
           validator=lambda t: _korean_two_syllables(t.split()[-1]) and t.split()[-1].lower() not in _KO_PLACE_WORDS),
+    # The same cell flattened by OCR onto one line after its label:
+    # "Signature or seal Sinju Park Name of office".
+    _rule("entities.korean-labeled-inline-name",
+          rf"(?i:seal|CEO|Name)[ \t\f]*:?[ \t\f]+([A-Z][a-z]{{3,11}}[ \t]+(?:{_KO_ROMAN_SURNAME}))\b",
+          Category.PERSON, confidence=0.85,
+          validator=lambda t: _korean_two_syllables(t.split()[0]) and t.split()[0].lower() not in _KO_PLACE_WORDS),
     # A table cell holding only "Sinju Park": given name first, no title.
     _rule("entities.korean-cell-name",
           rf"(?m)^[ \t]*([A-Z][a-z]{{3,11}}[ \t]+(?:{_KO_ROMAN_SURNAME}))[ \t]*$",

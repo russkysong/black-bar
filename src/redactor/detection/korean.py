@@ -545,14 +545,20 @@ _LEGAL_ORG_SUFFIX_RE = re.compile(
     r"(?<![가-힣A-Za-z0-9])"
     # Same line only: in a table, "0.5⏎주식회사 EKK파트너스" is a number cell
     # followed by a prefix-form company, not "0.5 주식회사".
-    r"(([A-Za-z0-9·&.-]*[가-힣A-Za-z0-9·&.-]{1,20})[ \t]*"
-    r"(?:주식회사|유한회사|합자회사|합명회사|유한책임회사))"
+    # OCR splits names and forms: "히트 2025 홀딩스유한 회사". Only a word
+    # before a number and the number itself may lead, so prose words such as
+    # "및" ("and") before a company are never pulled in.
+    r"(((?:[가-힣]{1,4}[ \t](?=\d))?"
+    r"(?:\d{1,6}[ \t](?=[가-힣A-Za-z0-9]{2,}))?"
+    r"[A-Za-z0-9·&.-]*[가-힣A-Za-z0-9·&.-]{1,20})[ \t]*"
+    r"(?:주식[ \t]?회사|유한[ \t]?회사|합자[ \t]?회사|합명[ \t]?회사|유한책임[ \t]?회사))"
     r"(?=(?:과|와|은|는|이|가|을|를|의|에|로|도|만|,|;|:|\.|\(|（|\)|）|\"|'|\s|$))"
 )
 # "(주)" / "㈜" are the forms trust agreements use instead of "주식회사".
 _LEGAL_ORG_ABBREV_RE = re.compile(
     r"(?<![가-힣A-Za-z0-9])"
-    r"(([가-힣]{2,30})(?:\(주\)|㈜|\(유\)|\(사\)))"
+    # OCR often puts a space before the mark: "평택엘지로서희제일차 (주)".
+    r"(([가-힣]{2,30})[ \t]?(?:\(주\)|㈜|\(유\)|\(사\)))"
 )
 # The mark also sits in front: "㈜한국씨티은행". Folding turns ㈜ into "(주)".
 _LEGAL_ORG_MARK_PREFIX_RE = re.compile(
@@ -595,7 +601,8 @@ _PERSON_LABELS = (
     r"대표자|담당자|"
     r"계약자|임차인|임대인|보증인|피보험자|가입자|근로자|사원|"
     # Contract roles that name a signatory or counterparty.
-    r"입회인|대표이사|사내이사|사외이사|매도인|매수인|양도인|양수인|"
+    # OCR splits the title: "대표 이사 박성민".
+    r"입회인|대표\s?이사|사내\s?이사|사외\s?이사|매도인|매수인|양도인|양수인|"
     r"채권자|채무자|위임인|수임인|중재인|서명인|서명자|검수자|인수자|인도자|"
     # Professional titles written before the name ("담당 변호사 정우성").
     r"변호사|변리사|회계사|세무사|노무사|법무사)"
@@ -857,8 +864,16 @@ _CELL_BRN_ORG_RE = re.compile(
 # Investment vehicles named without 주식회사: "블랙타이거 투자조합",
 # "○○신기술사업투자조합".
 _PARTNERSHIP_ORG_RE = re.compile(
-    r"(?<![가-힣A-Za-z0-9])([가-힣A-Za-z0-9·&]{2,25}[ \t]?(?:신기술사업투자조합|투자조합|조합원조합))"
+    r"(?<![가-힣A-Za-z0-9])((?:(?![및등각본위그과와의][ \t])[가-힣][ \t]){0,2}[가-힣A-Za-z0-9·&]{1,25}(?:[ \t][가-힣]{1,3}){0,2}[ \t]?(?:신기술사업투자조합|투자[ \t]?조합|조합원조합))"
     r"(?=(?:은|는|이|가|을|를|의|과|와|에|로)?(?![가-힣]))"
+)
+# OCR puts a table row on one line: "이사 이케빈기두 최대주주", "최다 출자자 이채민 -".
+# The next cell (another role, a number, a dash) closes the name.
+_INLINE_ROLE_PERSON_RE = re.compile(
+    r"(?:대표\s?이사|사내\s?이사|사외\s?이사|이사|감사|최다\s?출자자|대표\s?조합원|업무\s?집행\s?조합원)"
+    r"[ \t]+([가-힣]{3,5})"
+    r"(?=[ \t]+(?:최대\s?주주|대표|이사|감사|조합|-|\(|\d)|[ \t]*$)",
+    re.MULTILINE,
 )
 _PASSPORT_RE = re.compile(
     r"(?:여권번호|여권)\s*[:：]?\s*"
@@ -927,9 +942,10 @@ _STREET_ADDRESS_RE = re.compile(
 
 # District-level address: DART asks for "읍ㆍ면ㆍ동까지만" ("서울특별시 중구 수하동").
 _DISTRICT_ADDRESS_RE = re.compile(
-    r"(?<![가-힣])((?:서울특별시|부산광역시|대구광역시|인천광역시|광주광역시|대전광역시|울산광역시|"
-    r"세종특별자치시|경기도|강원특별자치도|강원도|충청북도|충청남도|전북특별자치도|전라북도|전라남도|"
-    r"경상북도|경상남도|제주특별자치도)"
+    # OCR may split the city: "서울 특별시 중구 수하동".
+    r"(?<![가-힣])((?:서울\s?특별시|부산\s?광역시|대구\s?광역시|인천\s?광역시|광주\s?광역시|대전\s?광역시|"
+    r"울산\s?광역시|세종\s?특별자치시|경기도|강원\s?특별자치도|강원도|충청북도|충청남도|전북\s?특별자치도|"
+    r"전라북도|전라남도|경상북도|경상남도|제주\s?특별자치도)"
     r"\s+[가-힣]+(?:시|군|구)(?:\s+[가-힣]+구)?\s+[가-힣]+(?:동|읍|면|리)\d*(?:가)?)(?![가-힣])"
 )
 
@@ -1668,7 +1684,7 @@ class KoreanDetector:
             if 1 <= int(mm) <= 12 and 1 <= int(dd) <= 31:
                 spans.append(_span(text, match, 1, Category.DATE, 0.9, Source.STRUCTURE))
         for match in _CORPORATE_ID_RE.finditer(text):
-            if re.search(r"등록번호|registration", text[max(0, match.start() - 300):match.start()], re.IGNORECASE):
+            if re.search(r"등록\s?번호|registration", text[max(0, match.start() - 300):match.start()], re.IGNORECASE):
                 spans.append(_span(text, match, 1, Category.GOV_ID, 0.9, Source.REGEX))
         for match in _DISTRICT_ADDRESS_RE.finditer(text):
             spans.append(_span(text, match, 1, Category.ADDRESS, 0.85, Source.REGEX))
@@ -1679,6 +1695,13 @@ class KoreanDetector:
             if name not in _KOREAN_PERSON_COMMON_WORDS and not _PERSON_LABEL_WORD_RE.fullmatch(name) \
                     and name not in ("성명", "명칭", "구분", "회사명"):
                 spans.append(_span(text, match, 1, Category.ORG, 0.9, Source.STRUCTURE))
+        for match in _INLINE_ROLE_PERSON_RE.finditer(text):
+            name = match.group(1)
+            if (name[0] in _KOREAN_SURNAMES and name not in _KOREAN_PERSON_COMMON_WORDS
+                    and _trim_trailing_particles(name) not in _ROLE_PROSE_NOUNS
+                    and not _PERSON_LABEL_WORD_RE.fullmatch(name)
+                    and (len(name) == 5 or _is_plausible_korean_person_surface(name))):
+                spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
         for match in _SPACED_LABEL_PERSON_RE.finditer(text):
             name = match.group(1)
             if name not in _KOREAN_PERSON_COMMON_WORDS and not _PERSON_LABEL_WORD_RE.fullmatch(name):

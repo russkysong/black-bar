@@ -33,15 +33,23 @@ def _join_adjacent_ocr_hangul(
     gap: float,
     previous_confidence: float,
     current_confidence: float,
+    height: float = 0.0,
 ) -> bool:
-    """Undo Tesseract's false spaces between nearby Korean syllable boxes."""
+    """Undo Tesseract's false spaces between nearby Korean syllable boxes.
+
+    The 6-point limit is for text-sized pages. An uploaded image becomes a
+    page measured in pixels (a 200-dpi scan's syllable gaps are ~3x larger),
+    so the limit grows with the glyph height: half a line height.
+    """
     is_syllable = lambda value: len(value) == 1 and "가" <= value <= "힣"
     return (
         previous_confidence < 1.0
         and current_confidence < 1.0
         and is_syllable(previous)
         and is_syllable(current)
-        and 0 <= gap <= 6.0
+        # Tesseract's boxes for neighbouring syllables can overlap slightly
+        # ("하" ends at 133.2, "합" starts at 133.0), which is no gap at all.
+        and -max(1.0, 0.15 * height) <= gap <= max(6.0, 0.5 * height)
     )
 
 
@@ -268,7 +276,7 @@ class PdfDocument:
                 if prev_key is not None:
                     same_line = prev_key == (block_no, line_no)
                     join = join_tesseract_syllables and same_line and _join_adjacent_ocr_hangul(
-                        prev_text, word_text, x0 - prev_x1, prev_conf, conf
+                        prev_text, word_text, x0 - prev_x1, prev_conf, conf, y1 - y0
                     )
                     sep = "" if join else (" " if same_line else "\n")
                     if sep:

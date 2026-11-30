@@ -118,3 +118,72 @@ def test_indented_html_cell_name_is_found():
 def test_correction_table_headers_are_not_people():
     found = _found("4. 정정사항\n정정항목\n정정전\n정정후\n-양수도 대금")
     assert not any(c is Category.PERSON for _, c in found)
+
+
+def test_overlapping_ocr_syllable_boxes_are_joined():
+    from redactor.pdf.document import _join_adjacent_ocr_hangul
+
+    # Tesseract boxes "하" ending at 133.2 and "합" starting at 133.0.
+    assert _join_adjacent_ocr_hangul("하", "합", -0.2, 0.91, 0.92, 12.0)
+    # Image pages measured in pixels: wider gaps scale with the glyph height.
+    assert _join_adjacent_ocr_hangul("블", "랙", 12.0, 0.9, 0.9, 33.0)
+    # A real word space on text-sized pages is still a space.
+    assert not _join_adjacent_ocr_hangul("이", "계", 9.0, 0.9, 0.9, 12.0)
+
+
+@pytest.mark.parametrize(
+    ("text", "company"),
+    [
+        ("1. 채무자 평택엘지로서희제일차 (주) - 회사와의 관계", "평택엘지로서희제일차 (주)"),
+        ("명칭\n히트 2025 홀딩스유한 회사\n- 공시일", "히트 2025 홀딩스유한 회사"),
+        ("양수인 블 랙타 이거 투자조합 회사 와의 관계", "블 랙타 이거 투자조합"),
+    ],
+)
+def test_ocr_spaced_korean_companies_are_found(text, company):
+    assert (company, Category.ORG) in _found(text)
+
+
+@pytest.mark.parametrize("text", ["당사 및 삼성전자 주식회사는", "당사 및 블랙타이거 투자조합은"])
+def test_function_words_are_not_pulled_into_companies(text):
+    assert not any(t.startswith("및") for t, c in _found(text) if c is Category.ORG)
+
+
+def test_auto_ocr_retries_cjk_when_osd_fell_back_to_english(tmp_path, monkeypatch):
+    from redactor.ocr import engine
+
+    header = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+
+    def fake_run(cmd, **_):
+        lang = cmd[cmd.index("-l") + 1]
+        conf = 90 if lang.startswith("kor") else 40
+        rows = [f"5\t1\t1\t1\t1\t{i}\t{10 * i}\t10\t8\t8\t{conf}\t단어{i}" for i in range(1, 8)]
+        return subprocess.CompletedProcess(cmd, 0, stdout="\n".join([header, *rows]), stderr="")
+
+    monkeypatch.setattr(engine.subprocess, "run", fake_run)
+    monkeypatch.setattr(engine, "_tesseract_languages", lambda: {"kor", "eng"})
+    monkeypatch.setattr(engine.get_settings(), "ocr_lang", "auto")
+    image = tmp_path / "p.pgm"
+    image.write_bytes(b"")
+    assert min(w.confidence for w in engine._run_tesseract(image, 1.0, "eng")) > 0.85
+
+
+@pytest.mark.parametrize(
+    ("text", "target", "category"),
+    [
+        # OCR flattens table rows onto one line and splits words.
+        ("394,898,000\n100 대표 이사 홍길동 0 0 (단위 : 백만원)", "홍길동", Category.PERSON),
+        ("채무자와의 관계 이사 김케빈민수 최대주주 한빛 6 호", "김케빈민수", Category.PERSON),
+        ("3. 조합의최다 출자자 이지은 - 조합에 대한 출자지분율 (%) 99", "이지은", Category.PERSON),
+        ("주소\n서울 특별시 종로구 청운동\n110111-0012345", "서울 특별시 종로구 청운동", Category.ADDRESS),
+        ("생년월일 ( 사업자등록 번호 등)\n한빛 유한 회사\n110111-0012345\n직업", "110111-0012345", Category.GOV_ID),
+        ("Name of CEO Signature or seal\x0cMinho Park Telephone number 02-123-4567", "Minho Park", Category.PERSON),
+        ("Name of CEO Signature or seal Jiwoo Han Name of office", "Jiwoo Han", Category.PERSON),
+    ],
+)
+def test_ocr_flattened_table_rows(text, target, category):
+    assert (target, category) in _found(text)
+
+
+@pytest.mark.parametrize("text", ["이사 선임은 주주총회에서 결의한다", "감사 결과 보고서"])
+def test_role_words_in_prose_are_not_names(text):
+    assert not any(c is Category.PERSON for _, c in _found(text))

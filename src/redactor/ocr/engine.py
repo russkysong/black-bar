@@ -232,10 +232,17 @@ def _run_tesseract(
         # digits with a little Hangul, OSD says "Japanese" and jpn reads it at
         # 6% confidence. Before refusing, let the other installed CJK models
         # read the page and keep the best one that passes the same gate.
+        # The same holds for "eng": a redacted Korean page has too few glyphs
+        # left for OSD, which then falls back to English (seen re-reading a
+        # blacked-out DART page during export verification).
         configured = settings.ocr_lang.strip().lower()
-        if retry_cjk and configured in ("", "auto") and lang in _CJK_MODELS:
+        if retry_cjk and configured in ("", "auto") and lang in (*_CJK_MODELS, "eng"):
             best: tuple[float, list[OcrWord]] | None = None
-            for other in (m for m in _CJK_MODELS if m != lang and m in _tesseract_languages()):
+            installed = _tesseract_languages()
+            candidates = [m for m in _CJK_MODELS if m in installed]
+            if {"kor", "eng"} <= installed:
+                candidates.append("kor+eng")
+            for other in (m for m in candidates if m != lang):
                 try:
                     alt = _run_tesseract(image_path, scale, other,
                                          enforce_quality=True, retry_cjk=False)

@@ -852,6 +852,15 @@ def _append_partner(
     # 152") is the seed again, not a second mention.
     if start < seed.span.end and seed.span.start < end:
         return working, extras
+    # A common word ("에서", "개요") is never a person or company partner. A
+    # company is never one or two characters either; a person can be ("김구").
+    if seed.span.category in (Category.PERSON, Category.ORG):
+        from redactor.detection.korean import _KOREAN_PERSON_COMMON_WORDS
+
+        compact = "".join(text.split())
+        if compact in _KOREAN_PERSON_COMMON_WORDS or (
+                seed.span.category is Category.ORG and len(compact) <= 2):
+            return working, extras
     if require_entity_shape:
         if not _partner_eligible(seed.span, text):
             return working, extras

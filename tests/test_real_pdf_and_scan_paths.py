@@ -187,3 +187,134 @@ def test_ocr_flattened_table_rows(text, target, category):
 @pytest.mark.parametrize("text", ["이사 선임은 주주총회에서 결의한다", "감사 결과 보고서"])
 def test_role_words_in_prose_are_not_names(text):
     assert not any(c is Category.PERSON for _, c in _found(text))
+
+
+# --- batch 3: translated loan agreements, merger and audit filings ------------
+
+
+@pytest.mark.parametrize(
+    ("text", "target", "category"),
+    [
+        ("The lender [Park, MinJun] (hereinafter Party “A”) and borrower", "Park, MinJun", Category.PERSON),
+        ("CEO: Yuri, Inbum\nParty B:", "Yuri, Inbum", Category.PERSON),
+        ("Address: 101-202, 31, Dolma-ro, 476 Beon-gil, Bundang-gu, Seongnam-si, Gyeonggi-do, Republic of Korea",
+         "101-202, 31, Dolma-ro, 476 Beon-gil, Bundang-gu, Seongnam-si, Gyeonggi-do, Republic of Korea",
+         Category.ADDRESS),
+        ("and Debtor Studio V Plus (hereinafter called as the “B”) shall enter", "Studio V Plus", Category.ORG),
+        ("The lender Kim Minsoo (hereinafter Party “A”) and", "Kim Minsoo", Category.PERSON),
+        ("(4) 대표이사 홍길동(소멸회사 주식 41,000주)", "홍길동", Category.PERSON),
+    ],
+)
+def test_batch3_shapes_are_found(text, target, category):
+    assert (target, category) in _found(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "121,069,486,025\n금융부채:\n상각후원가로 인식된 금융부채",  # statement heading, not a speaker
+        "(i) 거래조건 확정 전 특별위원회 설치 (ii) 위원회의 독립 자문사",  # list numeral
+        "계약부채 내역\n- 설비투자(Capex), 인력계획 및",  # glossed term
+        "범위를 WACC ±0.5%p × 영구성장률",  # acronym
+        "By: Park, Seoul",
+        "a Section (the “B”) clause",
+    ],
+)
+def test_batch3_terms_are_not_people(text):
+    assert not any(c is Category.PERSON for _, c in _found(text)), _found(text)
+
+
+def test_short_romanization_of_a_full_korean_name_still_pairs():
+    found = _found("김민준 (Li)")
+    assert ("김민준", Category.PERSON) in found and ("Li", Category.PERSON) in found
+
+
+def test_replacement_character_is_disclosed_in_native_proofs():
+    from redactor.office.convert import native_proof_projection
+
+    projected, missing = native_proof_projection("계약손실�당부채")
+    assert "[U+FFFD]" in projected and missing == 1
+
+
+def test_stored_fake_containing_another_original_is_blacked_out(tmp_path):
+    from redactor import service
+    from redactor.models import Proposal, ProposalStatus, Source, TextSpan
+
+    class Vault:
+        def protect(self, _):
+            pass
+
+        def get_or_create(self, surface, *a, **k):
+            return {"2026년 11월 05일": "2026년 10월 07일"}.get(surface, "가상")
+
+    def prop(pid, text):
+        span = TextSpan(start=0, end=len(text), text=text, category=Category.DATE, sources=[Source.REGEX])
+        return Proposal(id=pid, span=span, boxes=[], status=ProposalStatus.ACCEPTED)
+
+    state = SimpleNamespace(proposals=[prop("a", "2026년 11월 05일"), prop("b", "2026년 10월")])
+    out = service.build_replacement_map(state, Vault())
+    assert out["a"] is None and out["b"] == "가상"
+
+
+@pytest.mark.parametrize(
+    ("text", "target", "category"),
+    [
+        ("대 표 이 사  최 경 수\n2026년 3월 17일", "최 경 수", Category.PERSON),
+        ("본점 소재지 :\n(도로명주소)\n서울시 송파구 백제고분로 480,4층 (방이동, 풍문빌딩)\n(전   화)",
+         "서울시 송파구 백제고분로 480,4층", Category.ADDRESS),
+        ("비 고 -( 주 ) 한빛킴\n-54,200,000,000", "( 주 ) 한빛킴", Category.ORG),
+        ("- 한빛건설 ( 주 ) -100% 자회사", "한빛건설 ( 주 )", Category.ORG),
+        ("대 표 이사 : 홍길동 본점 소재지: 인 천광 역시 연수구 아카데미로 79 번길 38 (전 화 )032-833-8899",
+         "인 천광 역시 연수구 아카데미로 79 번길 38", Category.ADDRESS),
+        ("당사 대표 이사\x0c홍길동 ( 소멸 회사 주식 41,000", "홍길동", Category.PERSON),
+        ("홍길동 위원장(감사) 회계·재무", "홍길동", Category.PERSON),
+        ("갑 주식회사 한빛과 을 김민수 사이에 체결한", "김민수", Category.PERSON),
+    ],
+)
+def test_batch3_ocr_and_cover_page_shapes(text, target, category):
+    assert (target, category) in _found(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "보고받고, 필요한 경우 위원장이 회의를 소집합니다",
+        "지배주주와 일반주주 사이에 차별적 취급이 없다",
+        "단서). 양 당사회사의 대표이사가 동일하므로",
+        "그 결과를 김민수 사이에 전달",
+        "서울시는 이번 정책을 발표했다",
+    ],
+)
+def test_batch3_prose_is_not_people_or_places(text):
+    assert not any(c in (Category.PERSON, Category.ADDRESS) for _, c in _found(text)), _found(text)
+
+
+def test_acronym_gets_an_acronym_stand_in():
+    from redactor.pseudonyms import _generate
+
+    for seed in range(5):
+        fake = _generate("RFI", "org", seed)
+        assert len(fake) == 3 and fake.isupper() and fake != "RFI"
+
+
+def test_number_originals_are_checked_as_plain_text():
+    from redactor.pseudonyms import _embeds
+
+    assert _embeds("2026.10.03", "2026.1")
+    assert not _embeds("Joanna Smith", "ann")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "회 사 명 \xa0:\n대 \xa0표 이 \xa0사 \xa0:\n홍 길 동\n본 점 \xa0소 재 지 :",
+        "대 \xa0표 \xa0 이 \xa0사 \xa0:\n\n  \n홍 길 동\n\n\n\n  \n본 점 \xa0소 재 지 ",
+    ],
+)
+def test_cover_page_spaced_name_on_a_later_line(text):
+    assert ("홍 길 동", Category.PERSON) in _found(text)
+
+
+@pytest.mark.parametrize("word", ["에서", "개요", "당기"])
+def test_common_words_are_never_people_or_companies(word):
+    assert not any(t == word for t, c in _found(f"목차\n{word}\n주식회사 한빛") if c in (Category.PERSON, Category.ORG))

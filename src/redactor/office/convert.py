@@ -494,12 +494,30 @@ def validate_korean_proof(
     native_text: str, proof_pdf: Path, *, sample_limit: int = 20
 ) -> None:
     """Fail when Hangul exists natively but is not recoverable from pixels."""
-    expected = _normalized_korean_tokens(native_text, sample_limit)
-    if not expected:
+    # Spread the sample over the opening text instead of its first words:
+    # those sit in a bordered header table on DART filings, where Tesseract
+    # reads cell lines as glyphs although the proof shows every syllable.
+    opening = _normalized_korean_tokens(native_text, sample_limit * 4)
+    if not opening:
         return
     import fitz
 
     from redactor.ocr.engine import OcrError, ocr_page
+
+    # Only words on the pages that get OCR'd (the first three) can be found
+    # there: a proof that puts each table cell on its own line runs to many
+    # pages, and words from page 10 would always count as missing.
+    try:
+        with fitz.open(proof_pdf) as doc:
+            layer = unicodedata.normalize(
+                "NFKC", "".join(doc[i].get_text() for i in range(min(3, doc.page_count))))
+    except (OSError, RuntimeError):
+        layer = ""
+    compact_layer = "".join(layer.split())
+    on_pages = [t for t in opening if t in compact_layer]
+    pool = on_pages if len(on_pages) >= min(len(opening), sample_limit) // 2 else opening
+    step = max(1, len(pool) // sample_limit)
+    expected = pool[::step][:sample_limit]
 
     visible_parts: list[str] = []
     try:
@@ -742,7 +760,10 @@ def native_proof_projection(text: str) -> tuple[str, int]:
     import fitz
 
     font = fitz.Font("cjk")
-    missing = {c for c in text if not c.isspace() and not font.has_glyph(ord(c), fallback=True)}
+    # U+FFFD stands for bytes the source could not decode (a DART audit report
+    # had one); its glyph does not read back as itself, so it is disclosed too.
+    missing = {c for c in text if not c.isspace()
+               and (c == "\ufffd" or not font.has_glyph(ord(c), fallback=True))}
     return ("".join(f"[U+{ord(c):04X}]" if c in missing else c for c in text),
             sum(c in missing for c in text))
 

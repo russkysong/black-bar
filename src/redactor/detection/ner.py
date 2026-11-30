@@ -57,6 +57,9 @@ def _person_span_is_noise(span_text: str) -> bool:
     # "Tel +82-2-2145-2114": a name holds no digits; the number is a phone.
     if any(char.isdigit() for char in span_text):
         return True
+    # "WACC", "EBITDA": a lone all-caps acronym is a term, not a person.
+    if re.fullmatch(r"[A-Z]{2,6}", span_text.strip()):
+        return True
     # "Gangnam-gu", "Seocho-dong": romanized Korean districts and roads.
     if re.search(r"-(?:gu|dong|ro|gil|si|do|gun|eup|myeon|ri)\b", span_text):
         return True

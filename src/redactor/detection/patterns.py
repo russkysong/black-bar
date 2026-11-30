@@ -179,7 +179,7 @@ _KR_ROAD = (
     # lot number then dong: "1316-5 Seocho-dong", "538-1, Sinwol-dong".
     r"(?:\d{1,5}(?:-\d{1,5})?(?:,[ \t]*|[ \t]+)(?:[A-Z][A-Za-z0-9]*[ \t]+){0,2}"
     r"[A-Za-z][A-Za-z0-9-]*-(?i:daero|ro|gil|dong|ri)"
-    r"(?:[ \t]+\d{1,4}(?i:beon)?-gil)?"
+    r"(?:,?[ \t]+\d{1,4}(?:[ \t]?(?i:beon))?-(?i:gil))?"
     # Road then its gil, no building number: "Unju-ro 30-gil".
     r"|[A-Z][A-Za-z0-9]*-(?i:daero|ro)[ \t]+\d{1,4}(?i:beon)?-gil)"
 )
@@ -428,8 +428,16 @@ _RULES: list[_Rule] = [
     # filings ("Kim, Minsoo"). The comma kept the given name out of every
     # other rule, so only the surname was redacted.
     _rule("entities.korean-comma-name",
-          rf"\b((?:{_KO_ROMAN_SURNAME}),[ \t]+[A-Z][a-z]{{3,11}})\b",
+          # The given name may keep an inner capital: "Lee, YoungJae".
+          rf"\b((?:{_KO_ROMAN_SURNAME}),[ \t]+[A-Z][a-z]{{1,6}}(?:[A-Z]?[a-z]{{1,6}})?)\b",
           Category.PERSON, confidence=0.9,
+          validator=lambda t: _korean_two_syllables(t.split()[-1]) and t.split()[-1].lower() not in _KO_PLACE_WORDS),
+    # After a person label the surname need not be on the romanized list:
+    # "CEO: Yuri, Inbum", "Party A: [Lee, YoungJae]".
+    _rule("entities.labeled-comma-name",
+          rf"(?i:CEO|Name|By|Party[ \t]+[AB]|Representative(?:[ \t]+Director)?|Lender|Borrower)[ \t]*:[ \t]*\[?"
+          rf"([A-Z][a-z]{{1,10}},[ \t]+[A-Z][a-z]{{1,6}}(?:[A-Z]?[a-z]{{1,6}})?)\]?(?![A-Za-z])",
+          Category.PERSON, confidence=0.85,
           validator=lambda t: _korean_two_syllables(t.split()[-1]) and t.split()[-1].lower() not in _KO_PLACE_WORDS),
     # The same cell flattened by OCR onto one line after its label:
     # "Signature or seal Sinju Park Name of office".

@@ -83,6 +83,12 @@ def _normalize(surface: str) -> str:
     return " ".join(surface.split()).casefold()
 
 
+def _embeds(fake: str, original: str) -> bool:
+    """Whole words, or any substring for numbers: "2026.10.03" re-shows "2026.1"."""
+    return _contains_words(fake, original) or (
+        any(ch.isdigit() for ch in original) and original in fake)
+
+
 def _contains_words(haystack: str, needle: str) -> bool:
     """True when needle appears in haystack as whole words."""
     return bool(needle) and re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack) is not None
@@ -232,7 +238,7 @@ class PseudonymVault:
                 # Nor any other original in the document being exported: a fake
                 # date "2026년 07월 09일" next to a real "2026년 07월" would put
                 # that original back on the page.
-                and not any(_contains_words(norm, other) for other in self._protected
+                and not any(_embeds(norm, other) for other in self._protected
                             # "주식회사" inside "주식회사 퀀텀포트" may stay in its fake.
                             if not _contains_words(_normalize(surface), other))
                 and not any(
@@ -354,6 +360,11 @@ def _generate(
             return f"{stem}{suffix}"
         if subtype == "law_firm":
             return f"{faker.last_name()} & {faker.last_name()} LLP"
+        # An acronym gets an acronym ("RFI" -> "QDT"): a full company name
+        # wrapped into a three-letter box no longer reads back as one string.
+        if re.fullmatch(r"[A-Z]{2,6}", surface.strip()):
+            letters = string.ascii_uppercase
+            return "".join(rng.choice(letters) for _ in surface.strip())
         # Keep the stand-in about as long as the original: replace mode draws
         # it inside the original's box, and "Acme Corp" cannot hold
         # "Martinez, Schwartz and Campbell". A legal suffix carries over.

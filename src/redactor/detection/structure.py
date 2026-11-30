@@ -66,7 +66,9 @@ _PREAMBLE_ADDRESS_RE = re.compile(
 
 # Defined-term alias: Name ("Alias") / (the "Alias") / curly quotes.
 _ALIAS_RE = re.compile(
-    rf"({_PARTY})\s*\(\s*(?:the\s+)?[\"“]([A-Z][A-Za-z0-9 .\'-]{{1,40}}?)[\"”]\s*\)"
+    # "(hereinafter called as the “B”)" is the same alias in translated Korean contracts.
+    rf"({_PARTY})\s*\(\s*(?:hereinafter(?:\s+(?:called|referred\s+to))?(?:\s+as)?\s+)?(?:the\s+)?"
+    rf"[\"“]([A-Z][A-Za-z0-9 .\'-]{{0,40}}?)[\"”]\s*\)"
 )
 
 _ORG_SUFFIX_RE = re.compile(rf"(?:{_ORG_SUFFIX}|{_ORG_WEAK_SUFFIX})\.?$")
@@ -206,6 +208,17 @@ _OFFICE_ADDRESS_RE = re.compile(
     r"[ \t:]+([0-9A-Z][^\n();“”\"]{4,160}?)"
     r"(?=[ \t]*\(|[ \t]*;|,?[ \t]+(?i:and|together|hereinafter|represented)\b|[ \t]*\n|$)"
 )
+
+
+def _letter_party_is_person(entity: str) -> bool:
+    """"Lee Young-jae" is a person; "Studio V Plus" is a company."""
+    from redactor.detection.patterns import _GIVEN_NAMES, _KO_ROMAN_SURNAME
+
+    words = entity.split()
+    return (len(words) == 2 and all(re.fullmatch(r"[A-Z][a-z-]+,?", w) for w in words)
+            and (re.fullmatch(_KO_ROMAN_SURNAME, words[0].rstrip(",")) is not None
+                 or re.fullmatch(_KO_ROMAN_SURNAME, words[1]) is not None
+                 or words[0].lower() in _GIVEN_NAMES))
 
 
 def _party_initials_with_suffix(entity: str) -> str:
@@ -423,8 +436,16 @@ class StructureDetector:
 
         for m in _ALIAS_RE.finditer(text):
             entity_start, entity_end = _trim_party(text, *m.span(1))
+            # "Debtor Studio V Plus": the role word is not part of the name.
+            role = re.match(r"(?:Debtor|Creditor|Lender|Borrower|Lessor|Lessee|Seller|Buyer|Purchaser)\s+",
+                            text[entity_start:entity_end])
+            if role and entity_end - entity_start - role.end() >= 2:
+                entity_start += role.end()
             entity = text[entity_start:entity_end]
             alias = m.group(2).strip()
+            # A one-letter alias ("“B”", Party "A") is how translated Korean
+            # contracts define 갑/을; it marks a party on its own.
+            letter_party = bool(re.fullmatch(r"(?:Party\s+)?[A-Z]", alias)) and len(entity.split()) >= 2
             # The alias is meaningful only when it names a real party — gate on
             # the ENTITY being distinctive (a suffixed org or a non-common
             # name), not on the alias word. So "Acme Holdings LLC (\"Acme\")"
@@ -434,16 +455,18 @@ class StructureDetector:
                 "\f" not in entity
                 and not _is_boilerplate_party(entity)
                 and not _suffix_only_party(entity)
-                and _named_party(entity)
-                and looks_distinctive(entity)
+                and (letter_party or (_named_party(entity) and looks_distinctive(entity)))
             )
             if entity_is_party:
+                category = _party_category(entity)
+                if letter_party and category is Category.PERSON and not _letter_party_is_person(entity):
+                    category = Category.ORG
                 out.append(
                     TextSpan(
                         start=entity_start,
                         end=entity_end,
                         text=entity,
-                        category=_party_category(entity),
+                        category=category,
                         confidence=0.9,
                         sources=[Source.STRUCTURE],
                     )

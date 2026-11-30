@@ -753,6 +753,15 @@ class HybridDetector:
         merged = drop_place_people(merged)
         merged = drop_role_noun_people(folded, merged)
         merged = _trim_cell_label_lines(folded, merged)
+        # Any rule, OCR'd or not, that names a common word ("에서", "개요",
+        # "당기") a person or company is wrong; watchlist and search terms stay.
+        from redactor.detection.korean import _KOREAN_PERSON_COMMON_WORDS
+
+        merged = [s for s in merged if not (
+            s.category in (Category.PERSON, Category.ORG)
+            and "".join(s.text.split()) in _KOREAN_PERSON_COMMON_WORDS
+            and not {Source.WATCHLIST, Source.SEARCH, Source.MANUAL}.intersection(s.sources)
+        )]
         # A legal form alone ("주식회사" split from its name by an OCR line
         # break, a bare "Inc.") names no one.
         merged = [s for s in merged if not (

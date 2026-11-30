@@ -59,6 +59,12 @@ _KOREAN_PERSON_COMMON_WORDS = frozenset(
         "채권자", "담보권자", "담보제공자", "최대주주", "특수관계인", "본인", "등기임원",
         "참석여부", "송달받", "기준주", "지분", "인을", "조합", "종류",
         "정정전", "정정후", "정정항목", "정정사유", "정정사항",
+        "당사", "합병", "설치", "소멸회사", "존속회사", "피합병회사", "합병회사", "당사회사", "대상회사",
+        # Merger/audit vocabulary that rules read as names or parties:
+        # "필요한 경우 위원장이", "지배주주와 일반주주 사이에", OCR'd "보고서".
+        "경우", "일반주주", "지배주주", "소수주주", "대주주", "기존주주", "주주들",
+        "보고서", "에서", "의사", "채권", "위원장", "위원회의",
+        "개요", "당기", "전기", "전전기", "당기말", "전기말",
     }
 )
 _KOREAN_NAME_TOKEN = r"[가-힣]{2,6}"
@@ -155,7 +161,11 @@ def _relabel_finditer(pattern: re.Pattern[str], text: str):
         pos = max(match.start(1), match.start() + 1)
 
 
-_SELF_REFERENCES = frozenset({"본인", "귀하", "상기인", "당사", "저희", "위임인", "신청인"})
+_SELF_REFERENCES = frozenset({
+    "본인", "귀하", "상기인", "당사", "저희", "위임인", "신청인",
+    # "양 당사회사의 대표이사": the parties to a merger, not a name.
+    "당사회사", "상대회사", "대상회사", "합병법인", "피합병법인",
+})
 
 
 def _trim_titled_person_candidate(
@@ -558,12 +568,13 @@ _LEGAL_ORG_SUFFIX_RE = re.compile(
 _LEGAL_ORG_ABBREV_RE = re.compile(
     r"(?<![가-힣A-Za-z0-9])"
     # OCR often puts a space before the mark: "평택엘지로서희제일차 (주)".
-    r"(([가-힣]{2,30})[ \t]?(?:\(주\)|㈜|\(유\)|\(사\)))"
+    r"(([가-힣]{2,30})[ \t]?(?:\([ \t]?주[ \t]?\)|㈜|\(유\)|\(사\)))"
 )
 # The mark also sits in front: "㈜한국씨티은행". Folding turns ㈜ into "(주)".
 _LEGAL_ORG_MARK_PREFIX_RE = re.compile(
     r"(?<![가-힣A-Za-z0-9])"
-    r"((?:㈜|\(주\)|\(유\)|\(사\))([가-힣]{2,30}))"
+    # OCR spaces the mark: "( 주 ) 로엔킴".
+    r"((?:㈜|\([ \t]?주[ \t]?\)[ \t]?|\(유\)|\(사\))([가-힣]{2,30}))"
 )
 _PUBLIC_BODIES = frozenset({"금융투자협회"})
 _LATIN_NAME = (
@@ -614,15 +625,19 @@ _LABELED_PERSON_SIMPLE_RE = re.compile(
     r"(?:\s*[:：][ \t]*(?:\r?\n[ \t]*)?|[ \t]+)([가-힣]{2,4})"
     # Copula endings too: "대표이사 최현우입니다", "…최현우이며".
     r"(?:입니다|이며|이고|에게|께서|은|는|이|가|을|를|의|과|와|도|만)?"
-    r"(?=,|\.|\s|:|$)"
+    # "대표이사 백성진(소멸회사 주식 …)": a parenthetical may follow the name.
+    r"(?=,|\.|\s|:|\(|$)"
 )
 # Signature blocks space a name out by syllable ("대표 김 민 준 (인)").
 # Only after a person label, with a known surname first.
 _SPACED_KOREAN_NAME_RE = re.compile(
-    r"(?:" + _PERSON_LABELS[3:-1] + r"|대표)\s*[:：]?[ \t]+"
-    r"([" + "".join(sorted(_KOREAN_SURNAMES)) + r"][ \t][가-힣][ \t][가-힣])(?![가-힣])"
+    # Audit-report signatures space the label too: "대 표 이 사  최 경 수".
+    # Cover pages put the name on the next line, with no-break spaces
+    # ("대 표 이 사 :⏎백 성 진").
+    r"(?:" + _PERSON_LABELS[3:-1] + r"|대표|대\s+표\s+이\s+사)[ \t\xa0]*[:：]?[ \t\xa0]*(?:(?:\n[ \t\xa0]*){1,3}|[ \t\xa0])"
+    r"([" + "".join(sorted(_KOREAN_SURNAMES)) + r"][ \t\xa0][가-힣][ \t\xa0][가-힣])(?![가-힣])"
     # A fourth spaced syllable ("주 주 총 회") makes it a spaced-out word.
-    r"(?![ \t][가-힣](?![가-힣]))"
+    r"(?![ \t\xa0][가-힣](?![가-힣]))"
 )
 # Space-ok banking payee labels ("예금주 박지훈").
 _LABELED_PAYEE_RE = re.compile(
@@ -710,6 +725,10 @@ _CHAT_SPEAKER_DENY = frozenset(
 _CHAT_SPEAKER_FORM_SUFFIXES = (
     "기간", "일자", "번호", "주소", "금액", "일시", "사항", "여부", "방법",
     "내용", "조건", "취지", "차임", "보증금", "목적물",
+    # Financial-statement headings ("금융부채:", "당기손익:"): an audit report
+    # turned these into speakers, and propagation spread them 30 times.
+    "부채", "자산", "자본", "비용", "수익", "손익", "채무", "채권", "이익", "손실",
+    "현금", "회사", "부문", "계정", "평가", "차입", "주식", "지분", "충당",
 )
 _TEAM_ORG_RE = re.compile(
     r"(?<![가-힣])([가-힣]{2,12}(?:팀|본부|연구소|과학기술원))(?![가-힣])"
@@ -740,7 +759,7 @@ _KOREAN_TITLE_WORDS = frozenset(
 _TITLED_PERSON_RE = re.compile(
     rf"(?<![가-힣])({_KOREAN_NAME})[ \t]*"
     # "대표자" is the representative field label, not the title "대표".
-    rf"(?=교수님|교수|여사|사모님|변호사|회장|대표(?!자)|이사장|판사|목사|박사|씨)"
+    rf"(?=교수님|교수|여사|사모님|변호사|위원장|회장|대표(?!자)|이사장|판사|목사|박사|씨)"
 )
 _RELATION_PERSON_RE = re.compile(
     rf"(?:아내|남편|딸|아들|배우자|부친|모친|자녀)\s+"
@@ -871,9 +890,16 @@ _PARTNERSHIP_ORG_RE = re.compile(
 # The next cell (another role, a number, a dash) closes the name.
 _INLINE_ROLE_PERSON_RE = re.compile(
     r"(?:대표\s?이사|사내\s?이사|사외\s?이사|이사|감사|최다\s?출자자|대표\s?조합원|업무\s?집행\s?조합원)"
-    r"[ \t]+([가-힣]{3,5})"
-    r"(?=[ \t]+(?:최대\s?주주|대표|이사|감사|조합|-|\(|\d)|[ \t]*$)",
+    r"[ \t\f]+([가-힣]{3,5})"
+    r"(?=[ \t]+(?:최대\s?주주|대표|이사|감사|조합|-|\(|\d)|[ \t]*\(|[ \t]*$)",
     re.MULTILINE,
+)
+# Contract preamble: "갑 주식회사 한빛과 을 김민수 사이에". "을" is also a
+# particle, so it counts as the party label only after a "갑" on the same
+# line and right before "사이"/"간에" or a bracket.
+_EUL_PARTY_PERSON_RE = re.compile(
+    r"(?m)^[^\n]*(?<![가-힣])갑[ \t:：][^\n]*?(?<![가-힣])을[ \t]*[:：]?[ \t]+([가-힣]{2,4})"
+    r"(?=[ \t]*(?:\(|사이|간에|간의))"
 )
 _PASSPORT_RE = re.compile(
     r"(?:여권번호|여권)\s*[:：]?\s*"
@@ -916,16 +942,21 @@ _LABELED_BUSINESS_REG_RE = re.compile(
 # blank "주소 :" must not capture "대표자 성명 : (인)" on the following line.
 # The address ends where the next contact field starts on the same line
 # ("주소: …테헤란로 152, 연락처 010-…"): that number is a phone, not address.
-_CONTACT_FIELD = r"(?:연락처|전화(?:번호)?|휴대(?:폰|전화)|팩스|이메일|[Ee]-?[Mm]ail|TEL|Tel|FAX|Fax)"
+_CONTACT_FIELD = (
+    r"(?:\(\s*)?(?:연락처|전\s*화(?:번호)?|휴대(?:폰|전화)|팩\s*스|이메일|홈\s*페\s*이\s*지|"
+    r"[Ee]-?[Mm]ail|TEL|Tel|FAX|Fax)"
+)
 _ADDRESS_RE = re.compile(
-    r"(?:주\s*소|주소지)\s*[:：-][ \t]*([^\n]{5,}?)"
+    # "본점 소재지: …" (head office location) labels an address the same way.
+    r"(?:주\s*소|주소지|소\s*재\s*지)\s*[:：-][ \t]*([^\n]{5,}?)"
     rf"(?=[ \t]*[,，;/]?[ \t]*{_CONTACT_FIELD}|[ \t]*(?:\n|$))"
 )
 # Road names may glue digits before 번길 ("산곡동로66번길"); district units
 # before the road are optional ("하남시 산곡동로…"); trailing (동) kept.
 _STREET_ADDRESS_RE = re.compile(
-    r"(?<![가-힣])((?:서울(?:특별시)?|부산(?:광역시)?|대구(?:광역시)?|인천(?:광역시)?|"
-    r"광주(?:광역시)?|대전(?:광역시)?|울산(?:광역시)?|세종(?:특별자치시)?|"
+    # "서울시 송파구 …" abbreviates the city as well.
+    r"(?<![가-힣])((?:서울(?:특별시|시)?|부산(?:광역시|시)?|대구(?:광역시|시)?|인천(?:광역시|시)?|"
+    r"광주(?:광역시|시)?|대전(?:광역시|시)?|울산(?:광역시|시)?|세종(?:특별자치시)?|"
     r"경기(?:도)?|경북|경상북도|경남|경상남도|충북|충청북도|충남|충청남도|"
     r"전북|전라북도|전남|전라남도|강원(?:특별자치도)?|제주(?:특별자치도)?)"
     r"\s+[가-힣]+(?:시|군|구)\s+(?:[가-힣0-9]+(?:시|군|구|읍|면|동)\s+){0,4}"
@@ -1149,7 +1180,7 @@ class KoreanDetector:
 
         for match in _LEGAL_ORG_ABBREV_RE.finditer(text):
             # "주식수(주)", "총수(주)": in a share table "(주)" is the unit, not 주식회사.
-            if match.group(0).endswith("(주)") and re.search(r"(?:수|주식|주수)$", match.group(2)):
+            if re.search(r"\([ \t]?주[ \t]?\)$", match.group(0)) and re.search(r"(?:수|주식|주수)$", match.group(2)):
                 continue
             short_raw = match.group(2)
             if not _is_plausible_suffix_org_name(short_raw):
@@ -1454,10 +1485,26 @@ class KoreanDetector:
             # A capitalized romanization ("미미 (MIMI)") sounds like its Hangul.
             # A region ("유럽 경제 지역 (EEA)") is a place, not an organization.
             category = Category.PERSON
-            if (re.fullmatch(r"[A-Z]{2,6}", match.group(2).strip())
+            latin_side = match.group(2).strip()
+            # "특별위원회 설치 (ii)", "설비투자(Capex)": a list numeral or a
+            # translated term in brackets, not a romanized name.
+            alike = (_sounds_alike(match.group(1).split()[-1], latin_side)
+                     or _sounds_alike(match.group(1), latin_side))
+            full_name = _korean_full_name_shape(match.group(1).split()[-1])
+            # An explicit name field ("성명: 명령 (Injunction)") keeps the pair
+            # whatever it means: the label says it is a person.
+            if re.search(r"(?:성\s*명|이\s*름|성함|(?i:name))\s*[:：]\s*$",
+                         text[max(0, match.start() - 20):match.start()]):
+                alike = True
+            if not alike and not full_name and (
+                    len(latin_side) <= 2 or re.fullmatch(r"(?i)[ivxlc]{1,6}", latin_side)):
+                continue
+            if (re.fullmatch(r"[A-Z]{2,6}", latin_side)
                     and not _sounds_alike(match.group(1), match.group(2))):
                 category = (Category.JURISDICTION if match.group(1).split()[-1] in _KOREAN_REGION_TAILS
                             else Category.ORG)
+            elif not alike and not full_name:
+                continue
             spans.append(pair_span(*name_part(*match.span(1), match.group(2)), category))
             if not latin_is_caption(match.group(2), match):
                 spans.append(_span(text, match, 2, category, 0.95, Source.STRUCTURE))
@@ -1695,6 +1742,11 @@ class KoreanDetector:
             if name not in _KOREAN_PERSON_COMMON_WORDS and not _PERSON_LABEL_WORD_RE.fullmatch(name) \
                     and name not in ("성명", "명칭", "구분", "회사명"):
                 spans.append(_span(text, match, 1, Category.ORG, 0.9, Source.STRUCTURE))
+        for match in _EUL_PARTY_PERSON_RE.finditer(text):
+            name = match.group(1)
+            if (name[0] in _KOREAN_SURNAMES and name not in _KOREAN_PERSON_COMMON_WORDS
+                    and _is_plausible_korean_person_surface(name)):
+                spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
         for match in _INLINE_ROLE_PERSON_RE.finditer(text):
             name = match.group(1)
             if (name[0] in _KOREAN_SURNAMES and name not in _KOREAN_PERSON_COMMON_WORDS

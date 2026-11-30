@@ -717,10 +717,11 @@ def build_replacement_map(
     boxes without an override have no known text and map to None (black box).
     """
     out: dict[str, str | None] = {}
-    vault.protect(
+    originals = [
         p.span.text for p in state.proposals
         if p.status is ProposalStatus.ACCEPTED and p.span is not None
-    )
+    ]
+    vault.protect(originals)
     for p in state.proposals:
         if p.status is not ProposalStatus.ACCEPTED:
             continue
@@ -738,6 +739,18 @@ def build_replacement_map(
                 # No safe stand-in exists: black out this one item rather than
                 # fail the whole export.
                 log.warning("no unique pseudonym; blacking out proposal %s", p.id)
+                out[p.id] = None
+                continue
+            # A stand-in stored from an earlier document can contain one of
+            # this document's originals ("2026년 10월 07일" beside a real
+            # "2026년 10월"). Stored fakes never change, so black out this item.
+            fake = _norm_ws(out[p.id] or "")
+            if fake and any(_surface_as_token(fake, _norm_ws(o))
+                            # Numbers are checked as plain text, the way the
+                            # export check reads them: "2026.10.03" re-shows "2026.1".
+                            or (any(ch.isdigit() for ch in o) and _norm_ws(o) in fake)
+                            for o in originals):
+                log.warning("stored pseudonym contains another original; blacking out %s", p.id)
                 out[p.id] = None
         else:
             out[p.id] = None

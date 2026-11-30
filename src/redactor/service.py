@@ -717,18 +717,28 @@ def build_replacement_map(
     boxes without an override have no known text and map to None (black box).
     """
     out: dict[str, str | None] = {}
+    vault.protect(
+        p.span.text for p in state.proposals
+        if p.status is ProposalStatus.ACCEPTED and p.span is not None
+    )
     for p in state.proposals:
         if p.status is not ProposalStatus.ACCEPTED:
             continue
         if p.replacement:
             out[p.id] = p.replacement
         elif p.span is not None:
-            out[p.id] = vault.get_or_create(
-                p.span.text,
-                p.span.category,
-                subtype=p.span.subtype,
-                entity_key=p.span.entity_key,
-            )
+            try:
+                out[p.id] = vault.get_or_create(
+                    p.span.text,
+                    p.span.category,
+                    subtype=p.span.subtype,
+                    entity_key=p.span.entity_key,
+                )
+            except RuntimeError:
+                # No safe stand-in exists: black out this one item rather than
+                # fail the whole export.
+                log.warning("no unique pseudonym; blacking out proposal %s", p.id)
+                out[p.id] = None
         else:
             out[p.id] = None
     return out

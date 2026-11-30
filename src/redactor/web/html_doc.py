@@ -71,6 +71,14 @@ def _maybe_unwrap_edgar(data: bytes) -> bytes:
 
 
 def _html_has_c1_controls(text: str) -> bool:
+    """C1 controls in decoded "UTF-8" mean a mislabelled Windows-1252 page.
+
+    Not when the page holds real CJK text: a valid UTF-8 Korean page (DART
+    XHTML) with a few stray C1 characters is still UTF-8, and re-decoding it
+    as cp1252 turned every Hangul syllable into mojibake.
+    """
+    if re.search(r"[\uac00-\ud7a3\u3040-\u30ff\u4e00-\u9fff]", text):
+        return False
     return any("\x80" <= char <= "\x9f" for char in text)
 
 
@@ -113,10 +121,28 @@ def _parse(path_or_bytes) -> object:
         if isinstance(path_or_bytes, (str, Path))
         else path_or_bytes
     )
-    return lxml_html.fromstring(_decode_html_bytes(data))
+    # An XHTML page starts "<?xml version=… encoding=…?>". lxml refuses an
+    # already-decoded string that still declares an encoding (DART share-issue
+    # reports do this), so the declaration goes once the bytes are decoded.
+    text = re.sub(r"\A\s*<\?xml[^>]*\?>", "", _decode_html_bytes(data))
+    return lxml_html.fromstring(text)
 
 
 def _serialize(tree) -> bytes:
+    """UTF-8 bytes whose charset declarations say UTF-8.
+
+    A page declared euc-kr (every DART filing, many Korean sites) is decoded
+    from that charset, then written back as UTF-8. Leaving the old <meta>
+    in place made the next read decode UTF-8 bytes as EUC-KR: mojibake, and
+    the proof check refused the upload.
+    """
+    root = tree.getroottree().getroot() if hasattr(tree, "getroottree") else tree
+    for meta in root.iter("meta"):
+        if meta.get("charset") is not None:
+            meta.set("charset", "utf-8")
+        content = meta.get("content")
+        if content and re.search(r"charset\s*=", content, flags=re.IGNORECASE):
+            meta.set("content", re.sub(r"(?i)charset\s*=\s*[\w:-]+", "charset=utf-8", content))
     return lxml_html.tostring(tree, encoding="utf-8")
 
 

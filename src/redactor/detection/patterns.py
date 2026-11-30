@@ -36,8 +36,19 @@ _CREDENTIAL = r"(?:M\.D\.|Ph\.D\.|Ed\.D\.|J\.D\.|Esq\.|Jr\.|Sr\.|II|III|IV)"
 
 # A capitalized personal name: first word, then up to 3 middle initials/words,
 # optionally a professional suffix ("Michael Severino, M.D.").
+# Common Korean surnames as romanized in contracts and passports.
+_KO_ROMAN_SURNAME = (
+    r"Kim|Gim|Lee|Yi|Rhee|Park|Pak|Bak|Choi|Choe|Jung|Jeong|Chung|Kang|Cho|Jo|"
+    r"Yoon|Yun|Jang|Chang|Lim|Im|Han|Oh|Seo|Suh|Shin|Sin|Kwon|Hwang|Ahn|An|"
+    r"Song|Jeon|Jun|Hong|Yoo|Yu|Ko|Go|Moon|Mun|Yang|Son|Bae|Baek|Paik|Heo|Huh|"
+    r"Nam|Noh|Roh|Ha|Kwak|Sung|Cha|Joo|Ju|Woo|Koo|Gu|Min|Jin|Ryu|Yoo|Na|Byun|"
+    r"Hyun|Hyeon|Seong|Sohn|Uhm|Eom|Won|Chae|Cheon|Bang|Gong|Kong|Pyo|Myung|Ban|Wang|"
+    r"Yook|Yuk|Maeng|Tak|Seol|Yeon|Seok|Hur|Kook|Ok|Bong|Ji|Gi|Ki|Do|Ma"
+)
+
+# Romanized Korean given names keep a lowercase second syllable ("Min-ji").
 _NAME = (
-    rf"[A-Z][a-z]+(?:{_WS}+(?:[A-Z]\.|[A-Z][a-z]+(?:-[A-Z][a-z]+)?)){{0,3}}"
+    rf"[A-Z][a-z]+(?:-[A-Za-z][a-z]+)?(?:{_WS}+(?:[A-Z]\.|[A-Z][a-z]+(?:-[A-Za-z][a-z]+)?)){{0,3}}"
     rf"(?:,{_WS}*{_CREDENTIAL})?"
 )
 
@@ -52,6 +63,9 @@ _DIRECTIONAL = (
     r"North|South|East|West|"
     r"NE|NW|SE|SW|N|S|E|W"
 )
+
+# Scale word after a figure ("1.2 billion", "3.5 mn"); case-insensitive.
+_SCALE = r"(?:[ \t]?(?i:thousand|million|billion|trillion|bn|mn)\b)"
 
 _ORG_SUFFIX = (
     r"Corporation|Corp|Company|Co|LLC|L\.L\.C\.|Inc|Incorporated|"
@@ -69,14 +83,18 @@ _ORG_WEAK_SUFFIX = r"Trust|Bank|Services|Center|Centre|Foundation|Association"
 # No "." — a trailing period ends a sentence/heading ("Engagement.", "Compensation.")
 # and would bridge the org-suffix rule across a sentence boundary into "The Company".
 # Dotted forms (L.L.C., S.A., N.V.) live in _ORG_SUFFIX, not here.
-_ORG_TOKEN = r"(?:[A-Z][A-Za-z0-9'\-]*|&)"
+# "C&T", "AT&T", "P&G": an inner ampersand joins capitals inside one token.
+_ORG_TOKEN = r"(?:[A-Z][A-Za-z0-9'\-]*(?:&[A-Z][A-Za-z0-9'\-]*)*|&)"
 
 # Address building blocks.
 _UNIT = rf"(?:Suite|Ste\.?|Apartment|Apt\.?|Unit|Level|Floor|Fl\.?|#){_WS}?[0-9A-Za-z-]+"
 _STREET_LINE = (
     # An abbreviated directional may lead the street name ("2350 N. Sam Houston Parkway").
     rf"\d{{1,5}}(?:-\d{{1,5}})?(?:{_WS}+(?:N|S|E|W|NE|NW|SE|SW)\.)?(?:{_WS}+[A-Z][A-Za-z]*){{1,5}}"
-    rf"{_WS}+(?:{_STREET})\b(?:{_WS}+(?:{_DIRECTIONAL})\b)?"
+    # The abbreviation's full stop may sit before the directional ("Ave. NW").
+    # After that full stop only a short directional counts: "St. North of
+    # the river" starts a new sentence.
+    rf"{_WS}+(?:{_STREET})\b(?:{_WS}+(?:{_DIRECTIONAL})\b|\.{_WS}+(?:NE|NW|SE|SW|N|S|E|W)\b)?"
 )
 # A numbered highway as the street ("3101 S. US-1", "1200 State Road 7").
 # It counts only with a place after it, so "Section 12 Highway 5" is not one.
@@ -118,7 +136,8 @@ _US_CITY_LINE = (
 )
 # A unit right after the street, with no comma ("80 E Rich St Suite 500",
 # "201 Shannon Oaks Circle – Suite 105", "9 Temasek Boulevard #16-04").
-_TRAILING_UNIT = rf"(?:(?:[ \t]+|[ \t]*[–-][ \t]*){_UNIT})?"
+# "First St. Ste 201": the abbreviation's full stop may sit before the unit.
+_TRAILING_UNIT = rf"(?:(?:\.?[ \t]+|[ \t]*[–-][ \t]*){_UNIT})?"
 # A postal code is whole: five digits (US), six (Singapore, China, India),
 # or ZIP+4 — never cut inside a longer number ("679999" is not "67999").
 _POSTAL_DIGITS = r"\d{5}(?:\d|-\d{4})?(?!\d)"
@@ -129,18 +148,48 @@ _ADDRESS = (
 )
 
 # Romanized Korean road addresses need a country anchor, not an English street type.
-_KR_POSTAL_SEP = r"(?:,[ \t]*(?:\r?\n[ \t]*)?|[ \t]*\r?\n[ \t]*)"
-_KR_LOCALITY = r"[A-Z][A-Za-z-]*(?:[ \t]+[A-Z][A-Za-z-]*){0,2}(?:[ \t]+\d{5})?"
-_KR_ROMANIZED_ADDRESS = (
-    # Unit or floor, then a named building, each closed by a comma or line break.
-    r"(?:(?:(?i:Unit|Suite|Room|Apt\.?)[ \t]+[0-9A-Za-z-]+|\d{1,3}F),[ \t]*)?"
-    rf"(?:{_ORG_TOKEN}(?:[ \t]+{_ORG_TOKEN}){{0,3}}[ \t]+(?i:Tower|Building|Bldg\.?)"
-    r"(?:,[ \t]*|[ \t]*\r?\n[ \t]*))?"
-    r"\d{1,5}(?:-\d{1,5})?(?:,[ \t]*|[ \t]+)(?:[A-Z][A-Za-z0-9]*[ \t]+){0,2}"
-    r"[A-Za-z][A-Za-z0-9-]*-(?i:daero|ro|gil)"
+# A blank line can be a page or section break, so it joins parts only when the
+# next part carries a postal code ("Gangnam-gu⏎⏎⏎Seoul 06168, Korea" from
+# letterhead paragraphs), never "Seoul⏎⏎South Korea".
+_KR_BLANK_TO_POSTAL = r"(?:\r?\n[ \t]*){2,3}(?=[A-Z][A-Za-z-]*(?:[ \t]+[A-Z][A-Za-z-]*){0,2}[ \t]+\d{5}\b)"
+_KR_POSTAL_SEP = rf"(?:,[ \t]*(?:\r?\n[ \t]*)?|[ \t]*\r?\n[ \t]*|,?[ \t]*{_KR_BLANK_TO_POSTAL})"
+_KR_LOCALITY = r"[A-Z][A-Za-z-]*(?:[ \t]+[A-Z][A-Za-z-]*){0,2}(?:[ \t]+(?:\d{5}|\(\d{5}\)))?"
+# Unit, apartment dong-ho or floor before the street, as real leases and SPAs
+# write them: "514-502,", "102-107-ho,", "404-ho,", "C-dong, Room 3603 at",
+# "9th Fl.,", "40F,".
+_KR_UNIT = (
+    r"(?:(?i:Unit|Suite|Room|Apt\.?)[ \t]+[0-9A-Za-z-]+"
+    r"|\d{1,3}F\.?|\d{1,3}(?:st|nd|rd|th)[ \t]+(?i:Fl\.?|Floor)"
+    r"|\d{1,4}-\d{1,4}(?:-ho)?|\d{1,4}-ho|[A-Z]-dong)"
+)
+_KR_UNIT_SEP = r"(?:,[ \t]*|[ \t]+at[ \t]+)"
+_KR_TOWER = (
+    rf"{_ORG_TOKEN}(?:[ \t]+{_ORG_TOKEN}){{0,3}}[ \t]+(?i:Tower|Building|Bldg\.?)"
+    r"(?:[ \t]+\d{1,2})?"
+)
+# A plain building name ("Roma Pavillion", "Milbridgehall") counts only right
+# after a unit, so a party name before the street is never swallowed.
+_KR_PLAIN_BUILDING = r"[A-Z][A-Za-z0-9.-]+(?:[ \t]+[A-Z][A-Za-z0-9.-]+){0,3}"
+_KR_LEAD = (
+    rf"(?:(?:{_KR_UNIT}{_KR_UNIT_SEP}){{1,2}}(?:{_KR_PLAIN_BUILDING}(?:,[ \t]*|[ \t]*\r?\n[ \t]*))?"
+    rf"|(?:(?:{_KR_UNIT}{_KR_UNIT_SEP}){{0,2}}{_KR_TOWER}(?:,[ \t]*|[ \t]*\r?\n[ \t]*)))?"
+)
+_KR_ROAD = (
+    # Building number then road: "112, Yeoksam-ro", "7, Daerim-ro 31-gil";
+    # lot number then dong: "1316-5 Seocho-dong", "538-1, Sinwol-dong".
+    r"(?:\d{1,5}(?:-\d{1,5})?(?:,[ \t]*|[ \t]+)(?:[A-Z][A-Za-z0-9]*[ \t]+){0,2}"
+    r"[A-Za-z][A-Za-z0-9-]*-(?i:daero|ro|gil|dong|ri)"
     r"(?:[ \t]+\d{1,4}(?i:beon)?-gil)?"
+    # Road then its gil, no building number: "Unju-ro 30-gil".
+    r"|[A-Z][A-Za-z0-9]*-(?i:daero|ro)[ \t]+\d{1,4}(?i:beon)?-gil)"
+)
+_KR_ROMANIZED_ADDRESS = (
+    rf"{_KR_LEAD}{_KR_ROAD}"
     rf"(?:{_KR_POSTAL_SEP}{_KR_LOCALITY}){{1,5}}{_KR_POSTAL_SEP}"
     r"(?i:Republic[ \t]+of[ \t]+Korea|South[ \t]+Korea|Korea)(?:[ \t]+\d{5})?"
+    # "(Dogok-dong, Tower Palace Apartment)", "(Yeoksam-dong)"
+    # A defined-term label after it ("(“Seller 2”)") is not part of it.
+    r"(?:[ \t]*\((?![ \t]*[“\"'])[^()]{1,60}\))?"
 )
 
 # Non-US addresses, anchored on the national postal-code shape (the reliable
@@ -204,6 +253,46 @@ class _Rule:
     levels: frozenset[str] = _DETECTION_LEVELS
 
 
+_KO_SYLLABLE = re.compile(
+    r"(?:kk|tt|pp|ss|jj|ch|[bdghjkmnprstwy])?"
+    r"(?:yae|yeo|wae|ae|ya|eo|ye|wa|oe|yo|wo|we|wi|yu|eu|ui|oo|ee|ou|a|e|i|o|u)"
+    r"(?:ng|n|k|l|m|p|t)?"
+)
+_KO_TWO_SYLLABLES = re.compile(f"(?:{_KO_SYLLABLE.pattern}){{2}}")
+# English prefixes that also fit the syllable shape ("Re-run", "Co-op").
+_EN_HYPHEN_PREFIXES = frozenset({"re", "co", "pre", "non", "de", "un", "sub", "pro", "bi", "mid"})
+
+
+def _korean_given_name_ok(s: str) -> bool:
+    """The hyphenated token reads as two romanized Korean syllables."""
+    given = next(t for t in s.split() if "-" in t)
+    first, second = given.lower().split("-", 1)
+    return (
+        first not in _EN_HYPHEN_PREFIXES
+        and bool(_KO_SYLLABLE.fullmatch(first))
+        and bool(_KO_SYLLABLE.fullmatch(second))
+    )
+
+
+def _korean_two_syllables(word: str) -> bool:
+    """"Minsoo", "Soogyeong", "Youngjae": a given name of two romanized syllables."""
+    return bool(_KO_TWO_SYLLABLES.fullmatch(word.lower()))
+
+
+# Romanized place and brand words that also split into two syllables.
+_KO_PLACE_WORDS = frozenset(
+    "seoul busan daegu incheon gwangju daejeon ulsan sejong suwon goyang yongin changwon "
+    "seongnam bucheon ansan anyang jeonju cheonan gimhae pohang jeju gangnam seocho songpa "
+    "mapo yongsan jongno hongdae itaewon samsung hyundai hanwha doosan hanjin kakao naver "
+    "korea hangul hanok".split()
+)
+
+
+def _account_digits_ok(s: str) -> bool:
+    """Hyphenated account numbers ("123-456-789012") hold 6-20 digits."""
+    return 6 <= sum(ch.isdigit() for ch in s) <= 20
+
+
 def _rule(
     rule_id: str,
     pattern: str,
@@ -240,18 +329,31 @@ _RULES: list[_Rule] = [
     # "-" / "_" / "%" / "+" remain email-local continuations.
     _rule("identifiers.email",
           r"(?<![A-Za-z0-9._%+-])"
-          r"([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\n?"
+          # A domain wrapped after its hyphen ("acme-\ncorp.com") is one address.
+          r"([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:(?<=-)\n[A-Za-z0-9-]+)?(?:\n?\.[A-Za-z0-9-]+)*\n?"
           r"\.(?:(?-i:[a-z]{2,24})(?!(?-i:[a-z0-9]))|(?-i:[A-Z]{2,24})(?!(?-i:[A-Z0-9]))))",
           Category.EMAIL, flags=re.IGNORECASE),
     # Not inside a larger number ("10,000,000"), and never across a blank line
     # (a table cell's amount above a date cell is not one phone number).
-    _rule("identifiers.phone", r"(?<![\d,.])(\+?\(?\d(?:[\d \t().-]|\n(?![ \t]*\n)){6,}\d)", Category.PHONE,
+    # A dot counts only between digits ("203.555.0136"): a sentence's full
+    # stop must not carry the number into a list item on the next line.
+    # A line break continues the number only after a separator ("555-⏎0187"):
+    # table cells extracted one per line ("6.77⏎0⏎0⏎113") are not one phone.
+    _rule("identifiers.phone", r"(?<![\d,.])(\+?\(?\d(?:[\d \t()-]|\.(?=\d)|(?<=[-.( )\t])\n(?![ \t]*\n)){6,}\d)", Category.PHONE,
           validator=checksums.phone_digit_count_ok),
     _rule("financial.usd-suffix-k", r"(\$\s?\d[\d,]*(?:\.\d+)?\s?[kKmM]\b)", Category.AMOUNT),
-    _rule("financial.usd", r"(\$\s?\d[\d,]*(?:\.\d{2})?)", Category.AMOUNT),
-    _rule("financial.currency-words", r"\b(\d[\d,]*(?:\.\d{2})?\s?(?:USD|EUR|GBP|JPY|dollars?|euros?|pounds?))\b",
+    # "$1.2 billion" is one amount: a bare "$1" would leave ".2 billion" readable.
+    _rule("financial.usd", rf"(\$\s?\d[\d,]*(?:\.\d+)?{_SCALE}?)", Category.AMOUNT),
+    _rule("financial.currency-words", rf"\b(\d[\d,]*(?:\.\d+)?{_SCALE}?\s?(?:USD|EUR|GBP|JPY|KRW|dollars?|euros?|pounds?|won))\b",
           Category.AMOUNT, flags=re.IGNORECASE),
-    _rule("financial.currency-prefix", r"((?:USD|EUR|GBP|JPY|£|€|¥)\s?\d[\d,]*(?:\.\d{2})?)", Category.AMOUNT),
+    _rule("financial.currency-prefix",
+          rf"((?:USD|EUR|GBP|JPY|KRW|£|€|¥|₩|￦)\s?\d[\d,]*(?:\.\d+)?{_SCALE}?)", Category.AMOUNT),
+    # A 7-digit local number ("phone 555-1234") is only a phone next to a
+    # phone label; bare it is a ZIP or section number (phone_digit_count_ok).
+    _rule("identifiers.phone-labeled-local",
+          r"(?i:\b(?:tel|phone|telephone|fax|mobile|cell)\b|전화(?:번호)?|연락처|휴대폰|팩스)"
+          r"\.?[ \t]*(?:no\.?|number)?[ \t]*[:#]?[ \t]*(?<![\d-])(\d{3}-\d{4})(?![\d-])",
+          Category.PHONE, confidence=0.9),
     _rule("financial.labeled-amount",
           rf"(?i:amount|value|fee|total|salary|price|sum|cost|budget|revenue|payment|"
           rf"compensation)[ \t]*[:\-][ \t]*(\$?\d[\d,]*(?:\.\d{{2}})?)(?![ \t]*-)", Category.AMOUNT),
@@ -275,6 +377,9 @@ _RULES: list[_Rule] = [
     _rule("temporal.iso-date", r"\b(\d{4}-\d{2}-\d{2})\b", Category.DATE),
     _rule("temporal.slash-date", r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b", Category.DATE),
     _rule("temporal.dotted-date", r"\b(\d{4}\.\d{1,2}\.\d{1,2})\b", Category.DATE),
+    # European day-first dotted dates: "01.03.2025".
+    _rule("temporal.dotted-dmy", r"(?<![\d.])(\d{1,2}\.\d{1,2}\.(?:19|20)\d{2})(?![\d.])", Category.DATE,
+          validator=lambda s: int(s.split(".")[0]) <= 31 and int(s.split(".")[1]) <= 12),
     _rule("temporal.month-year", rf"\b((?:{_MONTH}){_WS}+\d{{4}})\b", Category.DATE),
     _rule("temporal.year-range", r"\b(\d{4}\s*[–—-]\s*\d{4})\b", Category.DATE,
           validator=_year_range_ok),
@@ -283,7 +388,9 @@ _RULES: list[_Rule] = [
     # Mercantile Bank, N.A.").
     _rule("entities.org-suffix",
           rf"\b({_ORG_TOKEN}(?:{_ORG_GAP}{_ORG_TOKEN}|{_ORG_GAP}\([A-Z][A-Za-z ]{{1,20}}\)){{0,4}}"
-          rf"(?:,{_ORG_GAP}|{_ORG_GAP})(?:{_ORG_SUFFIX})\.?)(?=\s|$|[,;:)])",
+          rf"(?:,{_ORG_GAP}|{_ORG_GAP})(?:{_ORG_SUFFIX})\.?"
+          # Stacked suffix: "Co., Ltd.", "Co. Ltd", "Corp., Inc."
+          rf"(?:,?{_ORG_GAP}(?:Ltd|Limited|Inc|LLC)\.?)?)(?=\s|$|[,;:)])",
           Category.ORG),
     # Weak suffixes need 2+ preceding capitalized tokens so "Master Services" /
     # a bare "The Trust" never fire; the validator kills heading/boilerplate
@@ -317,6 +424,27 @@ _RULES: list[_Rule] = [
     _rule("identifiers.address-ru",
           rf"\b(\d{{1,4}}(?:{_WS}+[A-Z][A-Za-z'-]+){{1,4}},{_WS}*[A-Z][A-Za-z-]+{_WS}+\d{{6}})\b",
           Category.ADDRESS, confidence=0.9),
+    # Surname-first with a comma, as Korean parties are listed in SPAs and
+    # filings ("Kim, Minsoo"). The comma kept the given name out of every
+    # other rule, so only the surname was redacted.
+    _rule("entities.korean-comma-name",
+          rf"\b((?:{_KO_ROMAN_SURNAME}),[ \t]+[A-Z][a-z]{{3,11}})\b",
+          Category.PERSON, confidence=0.9,
+          validator=lambda t: _korean_two_syllables(t.split()[-1]) and t.split()[-1].lower() not in _KO_PLACE_WORDS),
+    # A table cell holding only "Sinju Park": given name first, no title.
+    _rule("entities.korean-cell-name",
+          rf"(?m)^[ \t]*([A-Z][a-z]{{3,11}}[ \t]+(?:{_KO_ROMAN_SURNAME}))[ \t]*$",
+          Category.PERSON, confidence=0.85,
+          validator=lambda t: _korean_two_syllables(t.split()[0]) and t.split()[0].lower() not in _KO_PLACE_WORDS),
+    # Romanized Korean full names with no title ("Kim Min-jun", "Seo-yeon Lee").
+    # The hyphenated given name with a lowercase second syllable is the
+    # signal; the surname must be a common Korean one.
+    _rule("entities.korean-romanized-name",
+          rf"\b((?:{_KO_ROMAN_SURNAME}){_WS}[A-Z][a-z]{{1,5}}-[a-z]{{2,5}}"
+          rf"|[A-Z][a-z]{{1,5}}-[a-z]{{2,5}}{_WS}(?:{_KO_ROMAN_SURNAME})"
+          # Signature blocks and passports write it in capitals ("PARK SEO-JUN").
+          rf"|(?:{_KO_ROMAN_SURNAME.upper()}){_WS}[A-Z]{{2,6}}-[A-Z]{{2,5}})\b",
+          Category.PERSON, confidence=0.9, validator=_korean_given_name_ok),
     _rule("entities.honorific-name", rf"\b(?:Mr|Mrs|Ms|Dr|Prof)\.?{_WS}+({_NAME})", Category.PERSON),
     # Labeled name: cue + separator, may wrap after the separator
     # ("Name:\nHenrietta Boateng", "Authorized Signatory: John Smith").
@@ -353,15 +481,57 @@ _RULES: list[_Rule] = [
     # from ordinary digit runs: bank account numbers, UK sort codes,
     # company/registration numbers, and BIC/SWIFT codes.
     _rule("identifiers.account-number",
-          rf"(?i:account){_WS}*(?i:no\.?|number|#)?{_WS}*[:\-#]?{_WS}*(\d{{6,12}})\b",
-          Category.ID, confidence=0.9),
+          rf"(?i:account){_WS}*(?i:no\.?|number|#)?{_WS}*[:\-#]?{_WS}*"
+          rf"(\d{{6,12}}|\d{{2,6}}(?:-\d{{2,8}}){{1,4}})(?![\d-])",
+          Category.ID, confidence=0.9, validator=_account_digits_ok),
+    # An account number right after a bank's name: "Shinhan Bank 110-154-385180",
+    # "KEB Hana Bank, Account No. 267-910020-12345" is covered above.
+    _rule("identifiers.bank-name-account",
+          r"\b(?:[A-Z][A-Za-z]+[ \t]+){1,3}Bank,?[ \t]+(\d{2,6}-\d{2,6}-\d{2,9}(?:-\d{2,6})?)(?![\d-])",
+          Category.BANK, confidence=0.9),
     _rule("identifiers.sort-code",
           rf"(?i:sort{_WS}+code){_WS}*[:\-]?{_WS}*(\d{{2}}-\d{{2}}-\d{{2}})\b",
           Category.ID, confidence=0.95),
+    # Korean IDs in English-language documents (translated leases, SPAs): the
+    # Korean detector only runs on Hangul text, so they need their own rules.
+    # "Robert Antokol (I.D. No. 014552855)": a personal ID number after its label.
+    _rule("identifiers.personal-id-no",
+          rf"\b(?:I\.D\.|ID|Identity(?:{_WS}+Card)?|Teudat{_WS}+Zehut){_WS}*(?i:No\.?|Number|#)"
+          rf"{_WS}*[:\-#]?{_WS}*(\d{{6,12}})(?![\d-])",
+          Category.GOV_ID, confidence=0.95),
+    _rule("identifiers.kr-resident-id",
+          r"(?<![\d-])(\d{6}[ \t]?-[ \t]?[1-8]\d{6})(?![\d-])",
+          Category.GOV_ID, confidence=0.95, validator=checksums.korean_resident_or_foreigner_plausible),
+    _rule("identifiers.kr-labeled-resident-id",
+          rf"(?i:(?:resident|alien|foreigner)(?:'s)?{_WS}+registration){_WS}+(?i:no\.?|number|#)"
+          rf"(?:{_WS}*[:\-#])?{_WS}*(\d{{6}}[ \t]?-?[ \t]?\d{{7}})(?![\d-])",
+          Category.GOV_ID, confidence=0.95),
+    _rule("identifiers.kr-labeled-corporate-id",
+          rf"(?i:corporate|corporation|company){_WS}+(?i:registration){_WS}+(?i:no\.?|number|#)"
+          rf"(?:{_WS}*[:\-#])?{_WS}*(\d{{5,6}}-\d{{7}})(?![\d-])",
+          Category.GOV_ID, confidence=0.9),
     _rule("identifiers.company-number",
-          rf"(?i:company|registration|registered)(?:{_WS}+(?i:registered|under|registration)){{0,2}}"
-          rf"{_WS}+(?i:no\.?|number){_WS}*[:\-#]?{_WS}*(\d{{6,10}})\b",
+          rf"(?i:company|registration|registered|license|licence)(?:{_WS}+(?i:registered|under|registration)){{0,2}}"
+          rf"{_WS}+(?i:no\.?|number){_WS}*[:\-#]?{_WS}*"
+          # Korean business numbers are written 3-2-5 ("220-81-62856").
+          rf"(\d{{6,10}}|\d{{3}}-\d{{2}}-\d{{5}})(?![\d-])",
           Category.ID, confidence=0.9),
+    # UK National Insurance number, only after its label: "QQ 12 34 56 C".
+    _rule("identifiers.uk-nino",
+          rf"(?:(?i:national{_WS}+insurance)(?:{_WS}+(?i:no\.?|number))?|\bNINO\b){_WS}*[:\-#]?{_WS}*"
+          r"([A-CEGHJ-PR-TW-Z]{2}[ ]?\d{2}[ ]?\d{2}[ ]?\d{2}[ ]?[A-D])\b",
+          Category.GOV_ID, confidence=0.95),
+    # US Medicare Beneficiary Identifier after its label: "1EG4-TE5-MK73".
+    _rule("identifiers.us-mbi",
+          rf"(?:(?i:medicare)(?:{_WS}+(?i:ID|no\.?|number))?|\bMBI\b){_WS}*[:\-#]?{_WS}*"
+          r"([1-9][AC-HJKMNP-RT-Y][AC-HJKMNP-RT-Y0-9]\d-?[AC-HJKMNP-RT-Y][AC-HJKMNP-RT-Y0-9]\d-?"
+          r"[AC-HJKMNP-RT-Y]{2}\d{2})\b",
+          Category.GOV_ID, confidence=0.95),
+    # US Employer Identification Number: "EIN: 12-3456789", "Tax ID 12-3456789".
+    _rule("identifiers.ein",
+          rf"(?:\bEIN\b|(?i:employer{_WS}+identification{_WS}+number)|(?i:tax{_WS}+ID|TIN)\b)"
+          rf"[ \t]*(?:\(EIN\))?[ \t]*(?i:no\.?|number|#)?[ \t]*[:\-#]?[ \t]*(\d{{2}}-\d{{7}})(?![\d-])",
+          Category.GOV_ID, confidence=0.95),
     _rule("identifiers.bic",
           rf"\b(?i:BIC|SWIFT)(?:{_WS}+(?i:code))?{_WS}*[:\-]?{_WS}*"
           rf"([A-Z]{{6}}[A-Z0-9]{{2}}(?:[A-Z0-9]{{3}})?)\b",
@@ -387,7 +557,7 @@ _RULES: list[_Rule] = [
           confidence=0.99, validator=checksums.btc_ok),
     _rule("identifiers.crypto-bech32", r"\b(bc1[ac-hj-np-z02-9]{11,87})\b", Category.CRYPTO, confidence=0.9),
     _rule("identifiers.crypto-eth", r"\b(0x[a-fA-F0-9]{40})\b", Category.CRYPTO, confidence=0.95),
-    _rule("identifiers.phone-intl", r"(\+\d{1,3}[\d \t\n().-]{6,16}\d)", Category.PHONE, confidence=0.95,
+    _rule("identifiers.phone-intl", r"(\+\d{1,3}(?:[\d \t\n()-]|\.(?=\d)){6,16}\d)", Category.PHONE, confidence=0.95,
           validator=checksums.intl_phone_ok),
     # A parenthesized CJK/Hangul name pair next to its romanization
     # ("Tanaka Hiroko (田中 寛子)", "John Smith (존 스미스)"). The Latin
@@ -492,6 +662,8 @@ lease independent contractor information settlement fob premises notices product
 guarantor supplier purchaser vendor customer licensee licensor
 executive board directors ceo cfo coo
 mr mrs ms miss dr prof
+tel phone fax mobile cell email krw usd eur gbp jpy
+ssn dob swift iban ein tin nino mbi medicare medicaid
 """.split())
 
 _ORG_SUFFIX_WORDS = frozenset(
@@ -511,7 +683,9 @@ _ORG_WEAK_SUFFIX_WORDS = frozenset(
 _ORG_CLASS_STEMS = frozenset(
     "acquired surviving indemnified specified related leased owned assigned "
     "required issuing defaulting swingline revolving each no such said "
-    "investment professional public private general holding"
+    "investment professional public private general holding "
+    # Contract boilerplate nouns: "Terms & Conditions Company" is a heading.
+    "terms conditions"
     .split()
 )
 _INSTITUTION_STEM_TAILS = frozenset({"bank", "trust"})
@@ -816,6 +990,9 @@ def _org_stem_is_distinctive(text: str) -> bool:
         return True
     # Hyphenated brands ("Coca-Cola") split on '-' in the wordlist tokenizer.
     if any("-" in t and len(t) > 3 for t in tokens):
+        return True
+    # Ampersand initials are brands ("P&G", "AT&T", "S&P"), not prose.
+    if any(re.fullmatch(r"[A-Z]{1,3}&[A-Z]{1,3}", t) for t in tokens):
         return True
     connectors = _ORG_DET_ALIAS | {"of", "and", "&"}
     content = [t for t in tokens if t.lower().strip(".,") not in connectors]

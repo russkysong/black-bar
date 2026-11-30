@@ -62,7 +62,17 @@ def _term_pattern(folded_term: str) -> re.Pattern[str] | None:
     tokens = [tok for tok in _TERM_SPLIT.split(folded_term) if tok]
     if not tokens:
         return None
-    body = _TOKEN_GAP.join(_token_pattern(tok) for tok in tokens)
+    # Punctuation closing an inner token tolerates OCR noise: a scan read
+    # "Anapass, Inc." as "Anapass;, Inc." and the repeat went unredacted.
+    def inner(tok: str) -> str:
+        core = tok.rstrip(",;:.")
+        if not core or core == tok and not tok[-1:].isalnum():
+            return _token_pattern(tok)
+        return _token_pattern(core) + r"[,;:.'’]{0,3}"
+
+    body = _TOKEN_GAP.join(
+        [inner(tok) for tok in tokens[:-1]] + [_token_pattern(tokens[-1])]
+    )
     # Left: not mid-word. Right: end / non-word / Korean particle.
     pattern = (
         rf"(?<!\w)(?:{body})"

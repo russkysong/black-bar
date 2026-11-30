@@ -92,6 +92,7 @@ class PseudonymVault:
     """Persistent original→fake assignments with deterministic generation."""
 
     def __init__(self, path: Path):
+        self._protected: set[str] = set()
         self.path = path
         self._data: dict = {}
         self._fakes_norm: set[str] = set()
@@ -180,11 +181,18 @@ class PseudonymVault:
         # Person fakes compose from per-token fakes (full name and surname
         # share a family); other categories use whole-surface generation.
         if cat == "person":
-            fake = (
-                self._korean_person_fake(surface)
-                if re.fullmatch(r"[가-힣]{2,4}", surface.strip())
-                else self._person_fake(surface)
-            )
+            spaced = re.fullmatch(r"[가-힣](?:[ \t][가-힣]){1,3}", surface.strip())
+            if spaced:
+                # A signature block's "김 민 준" is 김민준: same fake, spaced the
+                # same way ("안 지 우"), never an English per-token name.
+                joined = self.get_or_create(
+                    re.sub(r"\s", "", surface), cat, subtype=subtype, entity_key=entity_key
+                )
+                fake = " ".join(joined) if re.fullmatch(r"[가-힣]{2,4}", joined) else joined
+            elif re.fullmatch(r"[가-힣]{2,4}", surface.strip()):
+                fake = self._korean_person_fake(surface)
+            else:
+                fake = self._person_fake(surface)
             self._data["entries"][key] = {
                 "surface": surface,
                 "category": cat,
@@ -221,6 +229,12 @@ class PseudonymVault:
             if (
                 norm not in self._fakes_norm
                 and not _contains_words(norm, _normalize(surface))
+                # Nor any other original in the document being exported: a fake
+                # date "2026년 07월 09일" next to a real "2026년 07월" would put
+                # that original back on the page.
+                and not any(_contains_words(norm, other) for other in self._protected
+                            # "주식회사" inside "주식회사 퀀텀포트" may stay in its fake.
+                            if not _contains_words(_normalize(surface), other))
                 and not any(
                     norm == _normalize(e["surface"])
                     for e in self._data["entries"].values()
@@ -299,11 +313,21 @@ class PseudonymVault:
         tokmap[tok_key] = fake
         return fake
 
+    def protect(self, surfaces) -> None:
+        """Originals a new fake must not contain (the document's accepted values)."""
+        self._protected = {_normalize(x) for x in surfaces if x and len(_normalize(x)) >= 4}
+
     def __len__(self) -> int:
         return len(self._data["entries"])
 
 
 # --- deterministic generation per category ---------------------------------
+
+
+_ENGLISH_ORG_SUFFIX_RE = re.compile(
+    r"(?:,?\s+(?:Co\.,?\s+Ltd\.?|Corp(?:oration)?\.?|Inc\.?|Incorporated|LLC|L\.L\.C\.|"
+    r"Ltd\.?|Limited|LLP|LP|PLC|GmbH|AG|S\.A\.|N\.V\.|B\.V\.|Holdings|Group|Partners))$"
+)
 
 
 def _generate(
@@ -324,13 +348,20 @@ def _generate(
             if subtype == "company" or company:
                 return f"{company.group(1) if company else '주식회사'} {stem}"
             suffix = next(
-                (s for s in ("연구원", "대학교", "협회", "재단", "기관") if surface.endswith(s)),
+                (s for s in ("은행", "병원", "연구원", "대학교", "협회", "재단", "기관") if surface.endswith(s)),
                 "기관",
             )
             return f"{stem}{suffix}"
         if subtype == "law_firm":
             return f"{faker.last_name()} & {faker.last_name()} LLP"
-        return faker.company()
+        # Keep the stand-in about as long as the original: replace mode draws
+        # it inside the original's box, and "Acme Corp" cannot hold
+        # "Martinez, Schwartz and Campbell". A legal suffix carries over.
+        suffix = _ENGLISH_ORG_SUFFIX_RE.search(surface)
+        if suffix:
+            return f"{faker.last_name()}{suffix.group(0)}"
+        candidates = [faker.company() for _ in range(4)]
+        return min(candidates, key=len)
     if category == "email":
         slug = faker.last_name().lower() + "." + faker.first_name().lower()
         return f"{slug}@example.com"
@@ -339,10 +370,10 @@ def _generate(
     if category == "address":
         if any("가" <= ch <= "힣" for ch in surface):
             return f"가상특별시 가상구 가상로 {rng.randrange(1, 200)}"
-        return (
-            f"{faker.street_address()}, {faker.city()}, "
-            f"{faker.state()} {faker.zipcode()}"
-        )
+        # As many comma-separated parts as the original, so the stand-in fits
+        # its box: "123 Main St" gets a street, not a street, city and ZIP.
+        parts = [f"{faker.building_number()} {faker.street_name()}", faker.city(), f"{faker.state()} {faker.zipcode()}"]
+        return ", ".join(parts[: max(1, min(3, surface.count(",") + 1))])
     if category == "ssn":
         return _reflow_digits(surface, "9876543" + f"{rng.randrange(100):02d}"[:2])
     if category == "credit_card":
@@ -476,7 +507,17 @@ def _fake_date(surface: str, rng: Random) -> str:
         run = m.group(0)
         if len(run) == 4:
             return f"202{rng.randrange(10)}"
-        return str(rng.randrange(1, 29)).zfill(len(run)) if len(run) <= 2 else run
+        # 1-12 is a valid month and a valid day, so "04.12" never becomes "25.14".
+        if len(run) <= 2:
+            return str(rng.randrange(1, 13)).zfill(len(run))
+        # Compact birth dates ("630207", "19630207") used to come back unchanged:
+        # the "fake" was the original.
+        month, day = rng.randrange(1, 13), rng.randrange(1, 13)
+        if len(run) == 6:
+            return f"{rng.randrange(100):02d}{month:02d}{day:02d}"
+        if len(run) == 8:
+            return f"202{rng.randrange(10)}{month:02d}{day:02d}"
+        return "".join(str(rng.randrange(10)) for _ in run)
 
     return re.sub(r"\d+", sub_run, out)
 

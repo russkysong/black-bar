@@ -848,6 +848,10 @@ def _append_partner(
     text = doc.text[start:end]
     if seed.span is None:
         return working, extras
+    # A "partner" inside the seed's own text ("152," at the end of "…테헤란로
+    # 152") is the seed again, not a second mention.
+    if start < seed.span.end and seed.span.start < end:
+        return working, extras
     if require_entity_shape:
         if not _partner_eligible(seed.span, text):
             return working, extras

@@ -737,7 +737,8 @@ button.env-chip:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); co
   background: none; border: 0; padding: 2px 4px; border-radius: 4px; cursor: pointer;
 }
 .zoom-label:hover:not(:disabled) { color: var(--ink); text-decoration: underline; }
-.zoom-label:disabled { cursor: default; }
+/* At 100% the readout is a label, not a dimmed control. */
+.zoom-label:disabled { cursor: default; opacity: 1; }
 .viewer-scroll {
   flex: 1;
   min-height: 0;

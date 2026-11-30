@@ -72,6 +72,80 @@ _CATEGORY_PRIORITY = [
 ]
 
 
+_BARE_LEGAL_FORM = re.compile(
+    r"(?:주식회사|유한회사|합자회사|합명회사|유한책임회사|\(주\)|㈜|\(유\)|"
+    r"(?i:inc|llc|ltd|corp|co|plc|gmbh|ag|l\.l\.c)\.?(?:,?\s*(?i:ltd)\.?)?)"
+)
+
+
+_CELL_LABEL_WORDS = frozenset(
+    "name address telephone phone number registration registrationnumber signature page "
+    "private office seal by title date purchaser seller lessor lessee borrower lender "
+    "guarantor ceo attn contact email fax tel".split()
+)
+
+
+def _is_label_line(line: str) -> bool:
+    from redactor.detection.patterns import _NAME_STOPWORDS
+
+    words = [w.strip(":.,()").lower() for w in line.split()]
+    words = [w for w in words if w]
+    return bool(words) and all(w in _CELL_LABEL_WORDS or w in _NAME_STOPWORDS for w in words)
+
+
+def _trim_cell_label_lines(text: str, spans: list[TextSpan]) -> list[TextSpan]:
+    """Word table cells are joined by single line breaks, so a name or company
+    reached into the next cell: "Name⏎Hanryu Bank Co., Ltd.", "Sungmin
+    Hong⏎Private", "Minsoo⏎Purchaser⏎K Enter Holdings Inc." (the first line
+    ends the person listed above). Drop such edge lines; keep wrapped names."""
+    people = [s for s in spans if s.category is Category.PERSON]
+    out: list[TextSpan] = []
+    for s in spans:
+        if s.category not in (Category.PERSON, Category.ORG) or "\n" not in s.text:
+            out.append(s)
+            continue
+        start, end = s.start, s.end
+        while "\n" in text[start:end]:
+            cut = text.index("\n", start)
+            first = text[start:cut]
+            tail_of_person = any(p is not s and p.start < start < p.end <= cut + 1 for p in people)
+            if not (_is_label_line(first) or tail_of_person):
+                break
+            start = cut + 1
+        while "\n" in text[start:end]:
+            cut = text.rindex("\n", start, end)
+            if not _is_label_line(text[cut + 1:end]):
+                break
+            end = cut
+        while start < end and text[start].isspace():
+            start += 1
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if (start, end) == (s.start, s.end):
+            out.append(s)
+        elif end - start >= 2 and not _is_label_line(text[start:end]):
+            update = {"start": start, "end": end, "text": text[start:end]}
+            if s.category is Category.ORG and _reads_as_person(text[start:end]):
+                update["category"] = Category.PERSON
+            out.append(s.model_copy(update=update))
+    return out
+
+
+def _reads_as_person(surface: str) -> bool:
+    """"Minho Park" left after trimming "⏎Private": a name, not a company."""
+    from redactor.detection.patterns import (
+        _GIVEN_NAMES, _KO_ROMAN_SURNAME, _ORG_SUFFIX_WORDS, _korean_two_syllables,
+    )
+
+    words = surface.split()
+    if len(words) != 2 or not all(re.fullmatch(r"[A-Z][a-z]+", w) for w in words):
+        return False
+    if words[-1].lower().rstrip(".") in _ORG_SUFFIX_WORDS:
+        return False
+    surname = re.fullmatch(_KO_ROMAN_SURNAME, words[1]) is not None
+    return (surname and _korean_two_syllables(words[0])) or words[0].lower() in _GIVEN_NAMES
+
+
 def merge_spans(spans: list[TextSpan]) -> list[TextSpan]:
     """Absorb contained spans into their containers; keep partial overlaps.
 
@@ -150,6 +224,12 @@ def propagate(text: str, spans: list[TextSpan], *, validated_people: set[str] | 
         if s.category not in (Category.PERSON, Category.ORG):
             continue
         trusted = bool(_trusted.intersection(s.sources))
+        # A multi-word name from a context rule (a "/s/" signature, a title, a
+        # Name: label) is a confirmed person even when every word is ordinary
+        # English ("Young Joon Kim"): its other occurrences must be covered too.
+        if (s.category is Category.PERSON and Source.REGEX in s.sources
+                and len(s.text.split()) >= 2 and "\n" not in s.text):
+            trusted = True
         validated = s.category is Category.PERSON and s.text in (validated_people or ())
         # Trusted seeds are deliberate (a structure-defined alias, a watchlist
         # term) and must be redacted at every occurrence — including short
@@ -672,6 +752,12 @@ class HybridDetector:
         merged = retype_organization_aliases(folded, merged)
         merged = drop_place_people(merged)
         merged = drop_role_noun_people(folded, merged)
+        merged = _trim_cell_label_lines(folded, merged)
+        # A legal form alone ("주식회사" split from its name by an OCR line
+        # break, a bare "Inc.") names no one.
+        merged = [s for s in merged if not (
+            s.category is Category.ORG and _BARE_LEGAL_FORM.fullmatch(s.text.strip())
+        )]
         merged = calibrate_confidence(merged)
         from redactor.detection.entities import enrich_entities
         from redactor.detection.sensitivity import apply_combined_risk

@@ -179,12 +179,16 @@ def _resolve_ocr_lang(image_path: Path) -> str:
     return script_to_ocr_lang(_detect_script(image_path), _tesseract_languages())
 
 
+_CJK_MODELS = ("kor", "jpn", "chi_sim", "chi_tra")
+
+
 def _run_tesseract(
     image_path: Path,
     scale: float,
     lang: str | None = None,
     *,
     enforce_quality: bool = True,
+    retry_cjk: bool = True,
 ) -> list[OcrWord]:
     """OCR an image file and return words with bboxes scaled by `scale`."""
     settings = get_settings()
@@ -224,6 +228,24 @@ def _run_tesseract(
         and len(words) >= 5
         and not ocr_quality_ok(words, settings.ocr_min_median_confidence)
     ):
+        # Auto mode trusts one OSD guess per document. On a page of mostly
+        # digits with a little Hangul, OSD says "Japanese" and jpn reads it at
+        # 6% confidence. Before refusing, let the other installed CJK models
+        # read the page and keep the best one that passes the same gate.
+        configured = settings.ocr_lang.strip().lower()
+        if retry_cjk and configured in ("", "auto") and lang in _CJK_MODELS:
+            best: tuple[float, list[OcrWord]] | None = None
+            for other in (m for m in _CJK_MODELS if m != lang and m in _tesseract_languages()):
+                try:
+                    alt = _run_tesseract(image_path, scale, other,
+                                         enforce_quality=True, retry_cjk=False)
+                except OcrError:
+                    continue
+                score = median(w.confidence for w in alt) if alt else 0.0
+                if best is None or score > best[0]:
+                    best = (score, alt)
+            if best is not None:
+                return best[1]
         score = median(w.confidence for w in words)
         raise OcrError(
             f"OCR quality is too low to detect safely (language {lang}, median "

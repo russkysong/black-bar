@@ -13,7 +13,8 @@ _HANGUL_RE = re.compile(r"[가-힣]")
 _ATTACHED_PARTICLES = (
     "에게서", "으로", "에게", "에서", "은", "는", "이", "가", "을", "를", "의", "과", "와", "로", "에",
 )
-_WORD_FINAL_PARTICLES = ("께서", "부터", "까지", "도", "만")
+# "입니다" ends the word too: "대표이사 최현우입니다."
+_WORD_FINAL_PARTICLES = ("께서", "부터", "까지", "도", "만", "입니다")
 _VERB_OR_PROSE_RE = re.compile(
     r"(?:수행(?:했|한다|하는)|종료(?:된|된다)|근무한다|"
     r"했(?:다|으며)|한다|된다|있다|없다|이었다|였다|졸업생|전직)"
@@ -52,6 +53,12 @@ _KOREAN_PERSON_COMMON_WORDS = frozenset(
         "에게", "에게서", "입니다", "합의", "계획서", "다중", "보안", "반납자", "진료", "정보",
         "여권번호", "운전면허", "금액", "신탁금", "신탁업자", "금전",
         "사이", "간의", "의무",
+        # Disclosure-table column headers (DART filings): "성명 | 주식수 | 지분율".
+        "주식수", "지분율", "비율", "국적", "구분", "합계", "비고", "관계", "직책", "주식",
+        "보통주", "보통주식", "종류주식", "변동일", "취득일", "처분일", "수량", "단가", "채무자",
+        "채권자", "담보권자", "담보제공자", "최대주주", "특수관계인", "본인", "등기임원",
+        "참석여부", "송달받", "기준주", "지분", "인을", "조합", "종류",
+        "정정전", "정정후", "정정항목", "정정사유", "정정사항",
     }
 )
 _KOREAN_NAME_TOKEN = r"[가-힣]{2,6}"
@@ -125,6 +132,32 @@ def _person_noise_token(token: str) -> bool:
     )
 
 
+def _titled_candidate_is_company(surface: str) -> bool:
+    """"주식회사 한빛 대표이사 …", "한빛상사 대표 …": the firm, not the title holder."""
+    if re.search(r"주식회사|유한회사|합자회사|합명회사|법무법인|\(주\)|㈜", surface):
+        return True
+    words = surface.split()
+    return bool(words) and bool(re.search(
+        r"[가-힣]{2,}(?:상사|물산|산업|건설|전자|화학|제약|통상|무역|증권|보험|그룹|홀딩스)$",
+        _trim_trailing_particles(words[-1]),
+    ))
+
+
+def _relabel_finditer(pattern: re.Pattern[str], text: str):
+    """finditer that resumes at each captured value, not after it.
+
+    "대리인 변호사 이현우": the first match takes "변호사" as the value of
+    "대리인". Resuming there lets "변호사" act as the label for "이현우".
+    """
+    pos = 0
+    while (match := pattern.search(text, pos)) is not None:
+        yield match
+        pos = max(match.start(1), match.start() + 1)
+
+
+_SELF_REFERENCES = frozenset({"본인", "귀하", "상기인", "당사", "저희", "위임인", "신청인"})
+
+
 def _trim_titled_person_candidate(
     text: str, start: int, end: int
 ) -> tuple[int, int] | None:
@@ -141,6 +174,15 @@ def _trim_titled_person_candidate(
     # "회사는 변호사를 …": a topic/object-marked noun before a title is the
     # clause's subject, not the titled person's name.
     if re.search(r"(?:는|를)$", text[new_start:new_end]) and len(''.join(text[new_start:new_end].split())) <= 3:
+        return None
+    # "본인은 대표이사 …": a self or party reference before the title is the
+    # speaker, not a name ("김지은" also ends in 은, so match the word itself).
+    if _trim_trailing_particles(''.join(text[new_start:new_end].split())) in _SELF_REFERENCES:
+        return None
+    if _titled_candidate_is_company(text[new_start:new_end]):
+        return None
+    # "대리인 변호사 이현우": a role label before the title is not a name.
+    if _PERSON_LABEL_WORD_RE.fullmatch(_trim_trailing_particles(''.join(text[new_start:new_end].split()))):
         return None
     # A legal entity's representative is not a person named by its possessive noun.
     if (text[new_start:new_end].endswith('의')
@@ -242,6 +284,11 @@ def trim_korean_entity(
     surface = text[start:end]
     if not surface:
         return start, end
+    # "주식회사 하나은행이며", "최현우입니다": a copula ending is not the name.
+    copula = re.search(r"(?:이며|이고|입니다|이다)$", surface)
+    if copula and len(surface) - len(copula.group(0)) >= 2 and "가" <= surface[copula.start() - 1] <= "힣":
+        end -= len(copula.group(0))
+        surface = text[start:end]
 
     # shortcut: ambiguous three-syllable names keep their last syllable; revisit with annotated two-syllable-name cases.
     if (category is not Category.ORG
@@ -496,7 +543,9 @@ _LEGAL_ORG_RE = re.compile(
 )
 _LEGAL_ORG_SUFFIX_RE = re.compile(
     r"(?<![가-힣A-Za-z0-9])"
-    r"(([A-Za-z0-9·&.-]*[가-힣A-Za-z0-9·&.-]{1,20})\s*"
+    # Same line only: in a table, "0.5⏎주식회사 EKK파트너스" is a number cell
+    # followed by a prefix-form company, not "0.5 주식회사".
+    r"(([A-Za-z0-9·&.-]*[가-힣A-Za-z0-9·&.-]{1,20})[ \t]*"
     r"(?:주식회사|유한회사|합자회사|합명회사|유한책임회사))"
     r"(?=(?:과|와|은|는|이|가|을|를|의|에|로|도|만|,|;|:|\.|\(|（|\)|）|\"|'|\s|$))"
 )
@@ -547,15 +596,26 @@ _PERSON_LABELS = (
     r"계약자|임차인|임대인|보증인|피보험자|가입자|근로자|사원|"
     # Contract roles that name a signatory or counterparty.
     r"입회인|대표이사|사내이사|사외이사|매도인|매수인|양도인|양수인|"
-    r"채권자|채무자|위임인|수임인|중재인|서명인|서명자|검수자|인수자|인도자)"
+    r"채권자|채무자|위임인|수임인|중재인|서명인|서명자|검수자|인수자|인도자|"
+    # Professional titles written before the name ("담당 변호사 정우성").
+    r"변호사|변리사|회계사|세무사|노무사|법무사)"
 )
 # A label followed by another label is a heading ("계약당사자 대리인"), not a name.
 _PERSON_LABEL_WORD_RE = re.compile(_PERSON_LABELS)
 _LABELED_PERSON_SIMPLE_RE = re.compile(
     _PERSON_LABELS +
     r"(?:\s*[:：][ \t]*(?:\r?\n[ \t]*)?|[ \t]+)([가-힣]{2,4})"
-    r"(?:에게|께서|은|는|이|가|을|를|의|과|와|도|만)?"
+    # Copula endings too: "대표이사 최현우입니다", "…최현우이며".
+    r"(?:입니다|이며|이고|에게|께서|은|는|이|가|을|를|의|과|와|도|만)?"
     r"(?=,|\.|\s|:|$)"
+)
+# Signature blocks space a name out by syllable ("대표 김 민 준 (인)").
+# Only after a person label, with a known surname first.
+_SPACED_KOREAN_NAME_RE = re.compile(
+    r"(?:" + _PERSON_LABELS[3:-1] + r"|대표)\s*[:：]?[ \t]+"
+    r"([" + "".join(sorted(_KOREAN_SURNAMES)) + r"][ \t][가-힣][ \t][가-힣])(?![가-힣])"
+    # A fourth spaced syllable ("주 주 총 회") makes it a spaced-out word.
+    r"(?![ \t][가-힣](?![가-힣]))"
 )
 # Space-ok banking payee labels ("예금주 박지훈").
 _LABELED_PAYEE_RE = re.compile(
@@ -589,7 +649,8 @@ def _korean_full_name_shape(name: str) -> bool:
     given = name[2:] if name[:2] in _COMPOUND_SURNAMES else name[1:]
     return len(given) == 2 and (name[:2] in _COMPOUND_SURNAMES or name[0] in _KOREAN_SURNAMES)
 _STANDALONE_KOREAN_NAME_RE = re.compile(
-    r"(?:(?<=^)|(?<=[:：|,;/\[(])|(?<=[:：|,;/][ \t]))"
+    # HTML table cells extract indented (" 이채민 "), so leading spaces are allowed.
+    r"(?:^[ \t]*|(?<=[:：|,;/\[(])|(?<=[:：|,;/][ \t]))"
     r"([가-힣]{3,4})"
     r"(?=[ \t]*(?:\r?$|[,;|\])/]|\.(?:\s|$)))",
     re.MULTILINE,
@@ -713,11 +774,21 @@ _MONTH_RE = re.compile(
 _DOTTED_DATE_RE = re.compile(
     r"(?<!\d)(\d{4}\.\d{1,2}(?:\.\d{1,2})?)(?![\d.])"
 )
+# Korean contracts space the dotted form: "2025. 3. 1." (trailing dot kept).
+_SPACED_DOTTED_DATE_RE = re.compile(
+    r"(?<!\d)((?:19|20)\d{2}\.[ \t]*\d{1,2}\.[ \t]*\d{1,2}\.?)(?!\d)"
+)
 _YEAR_RANGE_RE = re.compile(
     r"(?<!\d)((?:19|20)\d{2}\s*(?:[~～–—-])\s*(?:(?:19|20)\d{2}|현재))(?!\d)"
 )
 _AMOUNT_RE = re.compile(
     r"(?<![\d,.])((?:\d{1,3}(?:[,.]{1,2}\d{3})+|\d+)\s*원)"
+)
+# Contract sums written out in Hangul numerals after 금 ("금 오천만원정").
+# A 만/억/조 unit is required, so "금 이원" style fragments stay out.
+_HANGUL_AMOUNT_RE = re.compile(
+    r"(?<![가-힣])금[ \t]*((?=[일이삼사오육칠팔구십백천만억조 \t]*[만억조])"
+    r"[일이삼사오육칠팔구십백천만억조][일이삼사오육칠팔구십백천만억조 \t]*원정?)"
 )
 _RESIDENT_ID_RE = re.compile(r"(?<!\d)(\d{6}\s*-\s*[1-8]\d{6})(?!\d)")
 _LABELED_RESIDENT_ID_RE = re.compile(
@@ -730,6 +801,65 @@ _DRIVER_ID_RE = re.compile(
 _BARE_DRIVER_ID_RE = re.compile(
     r"(?<!\d)(\d{2}-\d{2}-\d{6}-\d{2})(?!\d)"
 )
+# Korean court case numbers ("2024가합12345", "2023다98765") name the
+# matter, like an English docket number. Only real case-type codes count,
+# so "2024년12월" is never one.
+_COURT_CASE_CODES = (
+    "가합|가단|가소|가기|카합|카단|카기|카명|카조|카담|카확|카공|카열|카정|"
+    "고합|고단|고정|고약|구합|구단|드합|드단|느합|느단|즈합|즈단|회합|회단|회확|"
+    "하합|하단|하면|개회|개확|타경|재가합|재나|재다|감고|감노|감도|비합|비단|"
+    "나|다|라|마|그|머|노|도|모|로|오|보|초|누|두|무|부|르|므|브|스|허|후|흐|구|드"
+)
+_COURT_CASE_RE = re.compile(
+    rf"(?<![\d가-힣])((?:19|20)\d{{2}}[ \t]?(?:{_COURT_CASE_CODES})[ \t]?\d{{1,7}})(?![\d가-힣])"
+)
+# Vehicle plates: "12가 3456", "123나4567".
+_VEHICLE_PLATE_RE = re.compile(
+    r"(?<![\d가-힣])(\d{2,3}[가-힣][ \t]?\d{4})(?![\d가-힣])"
+)
+_PLATE_SYLLABLES = frozenset("가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배하허호")
+# Health insurance card number after its label ("건강보험증번호 1-2345678901").
+_HEALTH_INSURANCE_RE = re.compile(
+    r"건강\s*보험(?:증)?\s*(?:번호)?\s*[:：]?\s*(\d[\d-]{8,14}\d)(?![\d-])"
+)
+# Messenger handles after a messenger label ("카카오톡 ID: hanbit_ceo").
+_MESSENGER_ID_RE = re.compile(
+    r"(?:카카오톡|카톡|(?i:kakao(?:talk)?|telegram|wechat|line))[ \t]*(?i:ID|아이디)?[ \t]*[:：][ \t]*"
+    r"([A-Za-z0-9][A-Za-z0-9._-]{2,29})"
+)
+# Disclosure tables put the holder in the cell after the role:
+# "대표이사 | 박성민", "이사 | 이케빈기두" (a five-syllable mixed name).
+# Report cover pages space the labels out: "대  표   이  사  : 주종완",
+# "(성  명) 따이주푸" (a transliterated foreign name, so no surname check).
+_SPACED_LABEL_PERSON_RE = re.compile(
+    r"(?:(?:대\s*표\s*이\s*사|대\s*표\s*자)[ \t]*[:：]|\(\s*성\s*명\s*\))"
+    r"[ \t]*(?:\n[ \t]*)*([가-힣]{2,5})(?![가-힣])"
+)
+_CELL_ROLE_PERSON_RE = re.compile(
+    r"(?m)^[ \t]*(?:대표이사|대표자|대표집행임원|사내이사|사외이사|이사|감사|담당자명|담당자)[ \t]*\n"
+    r"(?:[ \t]*\n)*[ \t]*([가-힣]{2,5})[ \t]*$"
+)
+# "생년월일 | 630207": a six- or eight-digit birth date in the next cell.
+_CELL_BIRTH_DATE_RE = re.compile(
+    r"생년월일[ \t]*[:：]?[ \t]*(?:\n[ \t]*)*(\d{6}(?:\d{2})?)(?!\d)"
+)
+# Amounts with a Korean unit: "3,289억원", "5천만원", "1.2조원".
+_UNIT_AMOUNT_RE = re.compile(
+    r"(?<![\d,.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[ \t]?(?:조|억|천만|백만|만|천)[ \t]?원)"
+)
+# A corporate registration number (7th digit 0) under a 등록번호 heading.
+_CORPORATE_ID_RE = re.compile(r"(?<![\d-])(\d{6}-0\d{6})(?![\d-])")
+# Shareholder tables list a company in the cell before its 사업자등록번호
+# label ("삼영엔지니어링 | 사업자등록번호 | 137-81-08166"), with no 주식회사.
+_CELL_BRN_ORG_RE = re.compile(
+    r"(?m)^[ \t]*([가-힣A-Za-z0-9&·]{2,30})[ \t]*\n(?:[ \t]*\n)*[ \t]*(?:사업자등록번호|법인등록번호)[ \t]*$"
+)
+# Investment vehicles named without 주식회사: "블랙타이거 투자조합",
+# "○○신기술사업투자조합".
+_PARTNERSHIP_ORG_RE = re.compile(
+    r"(?<![가-힣A-Za-z0-9])([가-힣A-Za-z0-9·&]{2,25}[ \t]?(?:신기술사업투자조합|투자조합|조합원조합))"
+    r"(?=(?:은|는|이|가|을|를|의|과|와|에|로)?(?![가-힣]))"
+)
 _PASSPORT_RE = re.compile(
     r"(?:여권번호|여권)\s*[:：]?\s*"
     r"([MmSsRrOoDd](?:\d{3}[A-Za-z]\d{4}|\d{8}))"
@@ -738,9 +868,13 @@ _BARE_PASSPORT_RE = re.compile(
     r"(?<![A-Za-z0-9])([MmSsRrOoDd](?:\d{3}[A-Za-z]\d{4}|\d{8}))(?![A-Za-z0-9])"
 )
 # Korean bank account: common AAA-BB-CCCCCC (not 0-leading; phones are).
+# A bank name counts as the label too ("신한은행 110-123-456789"), and may sit
+# between the label and the number ("입금계좌: 신한은행 110-…"). NH-style
+# numbers have four groups ("302-1234-5678-91").
 _LABELED_BANK_ACCOUNT_RE = re.compile(
-    r"(?:계좌번호|계좌|입금계좌|은행계좌)\s*[:：]?\s*"
-    r"(\d{2,6}[-\s]?\d{2,6}[-\s]?\d{4,9})"
+    r"(?:계좌번호|계좌|입금계좌|은행계좌|[가-힣]{1,6}은행)\s*[:：]?\s*"
+    r"(?:[가-힣]{1,6}은행\s*)?"
+    r"(\d{2,6}[-\s]?\d{2,6}[-\s]?\d{2,9}(?:-\d{2,6})?)(?![\d-])"
 )
 # Common domestic hyphen shapes (non-0 leading; phones are 0…).
 _BARE_BANK_ACCOUNT_RE = re.compile(
@@ -765,7 +899,13 @@ _LABELED_BUSINESS_REG_RE = re.compile(
 )
 # Spaces and tabs only after the colon. A newline is the next field, so a
 # blank "주소 :" must not capture "대표자 성명 : (인)" on the following line.
-_ADDRESS_RE = re.compile(r"(?:주\s*소|주소지)\s*[:：-][ \t]*([^\n]{5,})")
+# The address ends where the next contact field starts on the same line
+# ("주소: …테헤란로 152, 연락처 010-…"): that number is a phone, not address.
+_CONTACT_FIELD = r"(?:연락처|전화(?:번호)?|휴대(?:폰|전화)|팩스|이메일|[Ee]-?[Mm]ail|TEL|Tel|FAX|Fax)"
+_ADDRESS_RE = re.compile(
+    r"(?:주\s*소|주소지)\s*[:：-][ \t]*([^\n]{5,}?)"
+    rf"(?=[ \t]*[,，;/]?[ \t]*{_CONTACT_FIELD}|[ \t]*(?:\n|$))"
+)
 # Road names may glue digits before 번길 ("산곡동로66번길"); district units
 # before the road are optional ("하남시 산곡동로…"); trailing (동) kept.
 _STREET_ADDRESS_RE = re.compile(
@@ -775,12 +915,22 @@ _STREET_ADDRESS_RE = re.compile(
     r"전북|전라북도|전남|전라남도|강원(?:특별자치도)?|제주(?:특별자치도)?)"
     r"\s+[가-힣]+(?:시|군|구)\s+(?:[가-힣0-9]+(?:시|군|구|읍|면|동)\s+){0,4}"
     r"[가-힣0-9·-]+(?:로|길)\d*(?:번길)?\s*\d+(?:-\d+)?"
-    r"(?:\s*\([^)]*\))?"
+    # "(동)" stays with the address; "(전 화)" is the next field's label.
+    r"(?:\s*\((?![ \t]*(?:전\s*화|팩\s*스|홈\s*페\s*이\s*지|[Tt]el|[Ff]ax))[^)]*\))?"
     # Building/floor/unit after the comma. A named building block ("비동")
     # counts only with a floor or unit number, so prose such as "행동 강령"
     # after the comma is left alone.
     r"(?:\s*,\s*(?:(?:\d{1,4}|[가-힣A-Za-z]{1,3})동[ \t]+\d+\s*(?:층|호)(?:[ \t]+\d+\s*호)?"
     r"|\d{1,4}동|\d+\s*층(?:[ \t]+\d+\s*호)?|\d+\s*호))?)"
+)
+
+
+# District-level address: DART asks for "읍ㆍ면ㆍ동까지만" ("서울특별시 중구 수하동").
+_DISTRICT_ADDRESS_RE = re.compile(
+    r"(?<![가-힣])((?:서울특별시|부산광역시|대구광역시|인천광역시|광주광역시|대전광역시|울산광역시|"
+    r"세종특별자치시|경기도|강원특별자치도|강원도|충청북도|충청남도|전북특별자치도|전라북도|전라남도|"
+    r"경상북도|경상남도|제주특별자치도)"
+    r"\s+[가-힣]+(?:시|군|구)(?:\s+[가-힣]+구)?\s+[가-힣]+(?:동|읍|면|리)\d*(?:가)?)(?![가-힣])"
 )
 
 
@@ -937,6 +1087,11 @@ class KoreanDetector:
 
         suffix_matches = [m for m in _LEGAL_ORG_SUFFIX_RE.finditer(text)
                           if _is_plausible_suffix_org_name(m.group(2))
+                          # "최대주주인 주식회사 …": a role ("which is the largest
+                          # shareholder") before a prefix-form company, not its name.
+                          and not re.fullmatch(r"[\d.,]+", m.group(2))
+                          and m.group(2) not in _KOREAN_PERSON_COMMON_WORDS
+                          and not (m.group(2).endswith("인") and m.group(2)[:-1] in _KOREAN_PERSON_COMMON_WORDS)
                           # Incorporation prose precedes a prefix company, not a suffix name.
                           and not (m.group(2) == "설립된" and re.search(
                               r"법(?:에)?\s*(?:따라|의하여)\s*$",
@@ -977,6 +1132,9 @@ class KoreanDetector:
             _add_org(full, short_name)
 
         for match in _LEGAL_ORG_ABBREV_RE.finditer(text):
+            # "주식수(주)", "총수(주)": in a share table "(주)" is the unit, not 주식회사.
+            if match.group(0).endswith("(주)") and re.search(r"(?:수|주식|주수)$", match.group(2)):
+                continue
             short_raw = match.group(2)
             if not _is_plausible_suffix_org_name(short_raw):
                 continue
@@ -1047,7 +1205,7 @@ class KoreanDetector:
                     )
 
         for pattern in (_LABELED_PERSON_SIMPLE_RE, _LABELED_PAYEE_RE, _EN_LABELED_KOREAN_PERSON_RE):
-            for match in pattern.finditer(text):
+            for match in _relabel_finditer(pattern, text):
                 start, end = trim_korean_entity(text, *match.span(1), Category.PERSON)
                 # "어진솔도", "김지은은": the greedy name took a particle.
                 if (end - start == 4 and text[end - 1] in "도만은는이가을를의과와"
@@ -1078,6 +1236,19 @@ class KoreanDetector:
                         sources=[Source.STRUCTURE],
                     )
                 )
+
+        for match in _SPACED_KOREAN_NAME_RE.finditer(text):
+            joined = re.sub(r"\s", "", match.group(1))
+            # "이 사 회" is a spaced-out heading, not a person.
+            if (
+                any(a <= match.start(1) < b for a, b in org_ranges)
+                or joined in _KOREAN_PERSON_COMMON_WORDS
+                or joined in _KOREAN_ROLE_ALIASES
+                or _PERSON_LABEL_WORD_RE.fullmatch(joined)
+                or not is_korean_entity_candidate(joined, Category.PERSON, person_context=True)
+            ):
+                continue
+            spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
 
         for pattern in (_NARRATIVE_KOREAN_PERSON_RE, _SIGNATURE_KOREAN_PERSON_RE, _DASHED_KOREAN_PERSON_RE):
             for match in pattern.finditer(text):
@@ -1348,6 +1519,16 @@ class KoreanDetector:
                     1,
                 )
                 person = match.group(group).strip()
+                # "성명 | 채무자와의 관계": the next column header, not a name.
+                if re.search(r"의\s", person) or any(
+                    _trim_trailing_particles(w) in _KOREAN_PERSON_COMMON_WORDS for w in person.split()
+                ):
+                    continue
+                # "성명: 김지은입니다": the copula is not part of the name.
+                for ending in ("입니다", "이며", "이고"):
+                    if person.endswith(ending) and _korean_full_name_shape(person[: -len(ending)]):
+                        person = person[: -len(ending)]
+                        break
                 if not _is_plausible_korean_person_surface(person):
                     continue
                 start = match.start(group)
@@ -1366,6 +1547,17 @@ class KoreanDetector:
         for match in _TITLED_PERSON_RE.finditer(text):
             trimmed = _trim_titled_person_candidate(text, *match.span(1))
             if trimmed is None:
+                # The firm named before the title is still redacted, as an org.
+                # Keep a leading legal form with its name ("주식회사 한빛").
+                words = match.group(1).split()
+                keep = 2 if len(words) > 1 and words[-2] in ("주식회사", "유한회사", "법무법인") else 1
+                tail = " ".join(words[-keep:])
+                if tail and _titled_candidate_is_company(tail):
+                    org_start = match.start(1) + match.group(1).rfind(tail)
+                    spans.append(TextSpan(
+                        start=org_start, end=org_start + len(tail), text=tail,
+                        category=Category.ORG, confidence=0.9, sources=[Source.STRUCTURE],
+                    ))
                 continue
             start, end = trimmed
             spans.append(
@@ -1398,11 +1590,11 @@ class KoreanDetector:
                     _span(text, match, 1, Category.PHONE, 0.95, Source.REGEX)
                 )
 
+        # Behind its label the number is redacted even when the checksum fails:
+        # a typo or OCR misread must not leave a business number readable.
         for match in _LABELED_BUSINESS_REG_RE.finditer(text):
-            if checksums.korean_business_reg_ok(match.group(1)):
-                spans.append(
-                    _span(text, match, 1, Category.GOV_ID, 0.99, Source.REGEX)
-                )
+            ok = checksums.korean_business_reg_ok(match.group(1))
+            spans.append(_span(text, match, 1, Category.GOV_ID, 0.99 if ok else 0.9, Source.REGEX))
         for match in _BUSINESS_REG_RE.finditer(text):
             if checksums.korean_business_reg_ok(match.group(1)):
                 spans.append(
@@ -1415,6 +1607,7 @@ class KoreanDetector:
             (_DATE_RE, 0.98),
             (_MONTH_RE, 0.9),
             (_DOTTED_DATE_RE, 0.95),
+            (_SPACED_DOTTED_DATE_RE, 0.95),
             (_YEAR_RANGE_RE, 0.9),
         ):
             for match in pattern.finditer(text):
@@ -1442,6 +1635,8 @@ class KoreanDetector:
             if _won_amount_is_par(text, match.start(1)):
                 continue
             spans.append(_span(text, match, 1, Category.AMOUNT, 0.98, Source.REGEX))
+        for match in _HANGUL_AMOUNT_RE.finditer(text):
+            spans.append(_span(text, match, 1, Category.AMOUNT, 0.95, Source.REGEX))
 
         for match in _RESIDENT_ID_RE.finditer(text):
             if _korean_resident_or_foreigner_ok(text, match.start(1), match.group(1)):
@@ -1465,6 +1660,47 @@ class KoreanDetector:
                 spans.append(
                     _span(text, match, 1, Category.GOV_ID, 0.99, Source.REGEX)
                 )
+        for match in _UNIT_AMOUNT_RE.finditer(text):
+            spans.append(_span(text, match, 1, Category.AMOUNT, 0.95, Source.REGEX))
+        for match in _CELL_BIRTH_DATE_RE.finditer(text):
+            digits = match.group(1)
+            yy, mm, dd = (digits[:2], digits[2:4], digits[4:6]) if len(digits) == 6 else (digits[2:4], digits[4:6], digits[6:8])
+            if 1 <= int(mm) <= 12 and 1 <= int(dd) <= 31:
+                spans.append(_span(text, match, 1, Category.DATE, 0.9, Source.STRUCTURE))
+        for match in _CORPORATE_ID_RE.finditer(text):
+            if re.search(r"등록번호|registration", text[max(0, match.start() - 300):match.start()], re.IGNORECASE):
+                spans.append(_span(text, match, 1, Category.GOV_ID, 0.9, Source.REGEX))
+        for match in _DISTRICT_ADDRESS_RE.finditer(text):
+            spans.append(_span(text, match, 1, Category.ADDRESS, 0.85, Source.REGEX))
+        for match in _PARTNERSHIP_ORG_RE.finditer(text):
+            spans.append(_span(text, match, 1, Category.ORG, 0.9, Source.STRUCTURE))
+        for match in _CELL_BRN_ORG_RE.finditer(text):
+            name = match.group(1)
+            if name not in _KOREAN_PERSON_COMMON_WORDS and not _PERSON_LABEL_WORD_RE.fullmatch(name) \
+                    and name not in ("성명", "명칭", "구분", "회사명"):
+                spans.append(_span(text, match, 1, Category.ORG, 0.9, Source.STRUCTURE))
+        for match in _SPACED_LABEL_PERSON_RE.finditer(text):
+            name = match.group(1)
+            if name not in _KOREAN_PERSON_COMMON_WORDS and not _PERSON_LABEL_WORD_RE.fullmatch(name):
+                spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
+        for match in _CELL_ROLE_PERSON_RE.finditer(text):
+            name = match.group(1)
+            if (
+                name[0] in _KOREAN_SURNAMES
+                and name not in _KOREAN_PERSON_COMMON_WORDS
+                and not _PERSON_LABEL_WORD_RE.fullmatch(name)
+                and (len(name) == 5 or _is_plausible_korean_person_surface(name))
+            ):
+                spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
+        for match in _COURT_CASE_RE.finditer(text):
+            spans.append(_span(text, match, 1, Category.ID, 0.95, Source.REGEX))
+        for match in _VEHICLE_PLATE_RE.finditer(text):
+            if re.search(r"\d([가-힣])", match.group(1)).group(1) in _PLATE_SYLLABLES:
+                spans.append(_span(text, match, 1, Category.ID, 0.85, Source.REGEX))
+        for match in _HEALTH_INSURANCE_RE.finditer(text):
+            spans.append(_span(text, match, 1, Category.GOV_ID, 0.9, Source.REGEX))
+        for match in _MESSENGER_ID_RE.finditer(text):
+            spans.append(_span(text, match, 1, Category.ID, 0.9, Source.REGEX))
         for match in _BARE_DRIVER_ID_RE.finditer(text):
             if checksums.korean_driver_license_ok(match.group(1)):
                 spans.append(

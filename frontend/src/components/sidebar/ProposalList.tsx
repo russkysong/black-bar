@@ -88,6 +88,8 @@ function SearchRedact() {
 
 function ReplacementEditor({ proposal }: { proposal: Proposal }) {
   const setReplacement = useStore((s) => s.setReplacement)
+  // The stand-in the page shows now, so the row says what export will write.
+  const generated = useStore((s) => s.styleLabels[proposal.id])
   const [draft, setDraft] = useState<string | null>(null)
   const value = draft ?? proposal.replacement ?? ''
 
@@ -104,8 +106,12 @@ function ReplacementEditor({ proposal }: { proposal: Proposal }) {
         type="text"
         aria-label="Replacement for this suggestion"
         value={value}
-        placeholder="auto pseudonym"
-        title="Override the generated pseudonym for this entity; empty = stable auto-generated fake"
+        placeholder={generated || 'auto pseudonym'}
+        title={
+          generated
+            ? `Export writes “${generated}”. Type to use your own stand-in instead.`
+            : 'Override the generated pseudonym for this entity; empty = stable auto-generated fake'
+        }
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}

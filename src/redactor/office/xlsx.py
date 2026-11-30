@@ -17,6 +17,7 @@ same representation, so safety is never over-claimed.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 import tempfile
 import zipfile
 from dataclasses import dataclass
@@ -71,8 +72,9 @@ class CellRef:
     start: int
     end: int  # exclusive
     sheet: str
-    coord: str  # e.g. "B7"; "" for a defined name
+    coord: str  # e.g. "B7"; "" for a defined name or a sheet title
     name: str = ""  # defined-name key, when coord == ""
+    title: bool = False  # the worksheet's own name ("Robert Kim" as a tab)
 
 
 class XlsxDocument:
@@ -110,6 +112,13 @@ class XlsxDocument:
                 self.cells.append(CellRef(offset, offset + len(text), ws.title, "", name))
                 parts.append(text)
                 offset += len(text) + 1
+        # Sheet names are text a reader sees (tabs, the proof's "Sheet:" label,
+        # docProps). They go last, so offsets of cells stored by earlier
+        # sessions never move.
+        for ws in self.wb.worksheets:
+            self.cells.append(CellRef(offset, offset + len(ws.title), ws.title, "", title=True))
+            parts.append(ws.title)
+            offset += len(ws.title) + 1
         self.text = "\n".join(parts)
 
     def slices_for(self, start: int, end: int) -> list[tuple[CellRef, int, int]]:
@@ -153,8 +162,12 @@ def apply_xlsx_replacements(
             )
 
     coerced = 0
+    renames: dict[str, str] = {}
     for idx, local_edits in per_cell.items():
         ref = ref_by_idx[idx]
+        if ref.title:
+            renames[ref.sheet] = _splice(ref.sheet, local_edits)
+            continue
         if not ref.coord:
             if ref.sheet:
                 defn = xdoc.wb[ref.sheet].defined_names[ref.name]
@@ -173,8 +186,54 @@ def apply_xlsx_replacements(
             coerced += 1
         cell.value = new_text
 
+    _rename_sheets(xdoc.wb, renames)
     xdoc.wb.save(str(out))
     return {"applied": len(edits), "coerced_cells": coerced}
+
+
+_SHEET_FORBIDDEN = str.maketrans({c: " " for c in "[]:*?/\\"})
+
+
+def _rename_sheets(wb, renames: dict[str, str]) -> None:
+    """Rename redacted sheets and repoint formulas and defined names at them.
+
+    Excel names hold at most 31 characters, none of []:*?/\\, and are unique;
+    a name that cannot be kept becomes "Sheet<n>".
+    """
+    if not renames:
+        return
+    taken = {ws.title for ws in wb.worksheets if ws.title not in renames}
+    final: dict[str, str] = {}
+    for index, ws in enumerate(wb.worksheets, 1):
+        if ws.title not in renames:
+            continue
+        new = " ".join(renames[ws.title].translate(_SHEET_FORBIDDEN).split())[:31].strip("'")
+        if not new or new in taken:
+            new = next(f"Sheet{n}" for n in range(index, index + len(wb.worksheets) + 2)
+                       if f"Sheet{n}" not in taken)
+        taken.add(new)
+        final[ws.title] = new
+    for old, new in final.items():
+        wb[old].title = new
+
+    def repoint(formula: str) -> str:
+        for old, new in final.items():
+            quoted = "'" + new.replace("'", "''") + "'"
+            formula = formula.replace("'" + old.replace("'", "''") + "'!", quoted + "!")
+            formula = re.sub(r"(?<![\w'.])" + re.escape(old) + r"!", lambda _m: quoted + "!", formula)
+        return formula
+
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and cell.value.startswith("="):
+                    cell.value = repoint(cell.value)
+        for defn in ws.defined_names.values():
+            if getattr(defn, "attr_text", None):
+                defn.attr_text = repoint(defn.attr_text)
+    for defn in wb.defined_names.values():
+        if getattr(defn, "attr_text", None):
+            defn.attr_text = repoint(defn.attr_text)
 
 
 def _splice(text: str, edits: list[tuple[int, int, str | None]]) -> str:

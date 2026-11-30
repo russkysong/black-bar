@@ -54,6 +54,12 @@ def _person_span_is_noise(span_text: str) -> bool:
         for token in span_text.replace("\n", " ").split()
         if token.strip(".,'")
     ]
+    # "Tel +82-2-2145-2114": a name holds no digits; the number is a phone.
+    if any(char.isdigit() for char in span_text):
+        return True
+    # "Gangnam-gu", "Seocho-dong": romanized Korean districts and roads.
+    if re.search(r"-(?:gu|dong|ro|gil|si|do|gun|eup|myeon|ri)\b", span_text):
+        return True
     for token in tokens:
         letters = [char for char in token if char.isalpha()]
         if len(letters) >= 3 and not any(char.lower() in "aeiouy" for char in letters):
@@ -237,6 +243,16 @@ class NerDetector:
                 continue
             if category is Category.PERSON and _person_span_is_noise(span_text):
                 continue
+            # A list of "Surname, Given" lines: "Hyun, Nayoung⏎Lee, Myeonghyeon"
+            # reads to the model as "Nayoung Lee". A newline followed by
+            # "Surname," starts the next entry, so the span ends at the newline.
+            if category is Category.PERSON and "\n" in span_text and text[local_end:local_end + 1] == ",":
+                local_end = local_start + span_text.index("\n")
+                span_text = text[local_start:local_end].rstrip()
+                local_end = local_start + len(span_text)
+                end = offset + local_end
+                if len(span_text) < 3:
+                    continue
             # "OMB Circular A-110" is a citation. A digit in an unsuffixed org
             # is that shape, not a company.
             if category is Category.ORG and not institutional and any(ch.isdigit() for ch in span_text):

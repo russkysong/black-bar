@@ -94,6 +94,11 @@ class KoreanNerDetector:
             # called a person); contextual English rules handle real acronyms.
             if not any("가" <= ch <= "힣" for ch in surface):
                 continue
+            # Table headers the model reads as entities ("참석여부", "지분율").
+            from redactor.detection.korean import _KOREAN_PERSON_COMMON_WORDS
+
+            if surface.strip() in _KOREAN_PERSON_COMMON_WORDS:
+                continue
             if not is_korean_entity_candidate(surface, category, person_context=(
                 category is Category.PERSON and (has_korean_person_context(source, start, end)
                                                or person_name_in_context(source, start, end))

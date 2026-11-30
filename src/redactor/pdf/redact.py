@@ -256,7 +256,11 @@ def _text_anchor(boxes: list[RedactionBox], text: str, maximum: int = 11, *, doc
         except TextInsertionError:
             continue
         return box
-    raise TextInsertionError("Replacement text cannot fit inside the accepted region; use a shorter replacement")
+    # Name the stand-in, so the reviewer knows which row to shorten.
+    raise TextInsertionError(
+        f"Replacement “{text}” cannot fit inside the accepted region; "
+        "type a shorter replacement for it in the review list"
+    )
 
 
 def _insert_fitted(page: fitz.Page, rect: fitz.Rect, text: str, *,

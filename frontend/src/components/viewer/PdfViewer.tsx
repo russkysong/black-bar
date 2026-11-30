@@ -6,6 +6,7 @@ import { api } from '../../api/client'
 import { indexProposalsByPage, useStore } from '../../state/store'
 import { PageView } from './PageView'
 import { IconMinus, IconPlus } from '../icons'
+import { ZOOM_MAX, ZOOM_MIN, stepZoom } from '../../lib/zoom'
 
 const EMPTY_PAGE_PROPOSALS: import('../../types').Proposal[] = []
 
@@ -122,7 +123,7 @@ export function PdfViewer() {
           ))}
         </div>
         <div className="zoom-group" role="group" aria-label="Zoom">
-          <button className="icon-btn" onClick={() => setZoom((z) => Math.max(0.4, z - 0.15))} title="Zoom out" aria-label="Zoom out original document"><IconMinus /></button>
+          <button className="icon-btn" onClick={() => setZoom((z) => stepZoom(z, -1))} disabled={zoom <= ZOOM_MIN} title="Zoom out" aria-label="Zoom out original document"><IconMinus /></button>
           <button
             className="zoom-label"
             onClick={() => setZoom(1)}
@@ -132,7 +133,7 @@ export function PdfViewer() {
           >
             {Math.round(zoom * 100)}%
           </button>
-          <button className="icon-btn" onClick={() => setZoom((z) => Math.min(3, z + 0.15))} title="Zoom in" aria-label="Zoom in original document"><IconPlus /></button>
+          <button className="icon-btn" onClick={() => setZoom((z) => stepZoom(z, 1))} disabled={zoom >= ZOOM_MAX} title="Zoom in" aria-label="Zoom in original document"><IconPlus /></button>
         </div>
       </div>
       <div className="viewer-scroll" ref={containerRef}>

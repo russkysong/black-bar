@@ -697,8 +697,14 @@ def _labeled_boxes(
         label = proposal_label(p, alias_map) if alias_map is not None else None
         anchors = []
         if label:
-            anchors = [_text_anchor([box for box in boxes if box.page == page], label, maximum=7, doc=doc)
-                       for page in sorted({box.page for box in boxes})]
+            for page in sorted({box.page for box in boxes}):
+                try:
+                    anchors.append(_text_anchor([box for box in boxes if box.page == page], label,
+                                                maximum=7, doc=doc))
+                except TextInsertionError:
+                    # Even the compact label ("기256") is wider than every box on
+                    # this page, and a label cannot be retyped shorter: black box.
+                    continue
         out.extend((box, label if box in anchors else None) for box in boxes)
     return out
 

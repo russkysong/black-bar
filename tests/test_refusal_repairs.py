@@ -91,18 +91,25 @@ def test_exact_native_proof_never_overrides_nonpage_failures(tmp_path,native_set
     assert not store.redacted_pdf(doc_id).exists() and not store.receipt_json(doc_id).exists()
 
 
-def test_unfit_label_anchor_is_an_api_refusal(tmp_path):
+def test_label_too_wide_for_its_box_falls_back_to_a_black_box(tmp_path):
+    # A label cannot be retyped shorter, so a box too small for even the
+    # compact label ("P1") is drawn black instead of refusing the export.
     from fastapi.testclient import TestClient
     from redactor.api.app import create_app
+    from redactor.pdf.document import PdfDocument
+    from redactor.pdf.locate import locate
     source=tmp_path/'tiny.pdf'
-    with fitz.open() as pdf:pdf.new_page().insert_text((50,72),'Secret');pdf.save(source)
+    with fitz.open() as pdf:pdf.new_page().insert_text((50,72),'Qorvane',fontsize=3);pdf.save(source)
+    with PdfDocument(source) as pdf:start=pdf.text.index('Qorvane');boxes=locate(pdf,start,start+7)
+    assert boxes and all(b.y1-b.y0<4.5 for b in boxes)
     store=SessionStore(tmp_path/'sessions');doc_id=store.create_document(source.name,source.read_bytes())
-    state=store.load(doc_id);state.proposals=[proposal('Secret',Category.PERSON,[box(50,60,52,64)])];store.save(doc_id,state)
+    state=store.load(doc_id);state.proposals=[proposal('Qorvane',Category.PERSON,boxes,start)];store.save(doc_id,state)
     client=TestClient(create_app(sessions_dir=store.base_dir),raise_server_exceptions=False)
-    for endpoint in ['preview','export']:
-        response=client.post(f'/api/v1/documents/{doc_id}/'+endpoint,json={'mode':'label','require_all_reviewed':True})
-        assert response.status_code==409 and response.json()['detail']['code']=='replacement_does_not_fit'
-    assert client.get(f'/api/v1/documents/{doc_id}/export/redacted.pdf').status_code==404
+    response=client.post(f'/api/v1/documents/{doc_id}/export',json={'mode':'label','require_all_reviewed':True})
+    assert response.status_code==200,response.text
+    with fitz.open(stream=client.get(f'/api/v1/documents/{doc_id}/export/redacted.pdf').content,filetype='pdf') as out:
+        text=out[0].get_text()
+    assert 'Qorvane' not in text and 'P1' not in text and 'Person' not in text
 
 
 def test_native_exact_proof_refuses_a_stale_compatibility_equivalent_original(tmp_path,native_settings,monkeypatch):

@@ -227,6 +227,45 @@ def _covered(spans: list[TextSpan], start: int, end: int) -> bool:
     return any(s.start <= start and s.end >= end for s in spans)
 
 
+# What OCR glues onto the end of a short name: "최천및 감사", "최천위원".
+_KO_NAME_FOLLOWERS = "및|등|이사|대표|위원|감사|씨|님|께서|에게|으로|은|는|이|가|을|를|의|과|와|도|만"
+
+
+def spread_spaced_addresses(text: str, spans: list[TextSpan]) -> list[TextSpan]:
+    """Copies of a found address that differ only in OCR spacing
+    ("인 천광 역시 … 아카데미로 79 번길 38" vs "인 천 광역시 … 아카데미 로 79 번길 38")."""
+    out: list[TextSpan] = []
+    seen: set[str] = set()
+    for s in spans:
+        if s.category is not Category.ADDRESS:
+            continue
+        chars = re.sub(r"\s+", "", s.text)
+        if len(chars) < 10 or chars in seen:
+            continue
+        seen.add(chars)
+        pattern = r"\s*".join(re.escape(c) for c in chars)
+        for m in re.finditer(rf"(?<![\w]){pattern}(?![\d])", text):
+            if not _covered(spans, m.start(), m.end()) and not _covered(out, m.start(), m.end()):
+                out.append(TextSpan(start=m.start(), end=m.end(), text=m.group(0), category=Category.ADDRESS,
+                                    confidence=0.7, sources=[Source.PROPAGATION]))
+    return out
+
+
+def _korean_name_copies(text: str, surface: str) -> list[tuple[int, int]]:
+    """Other copies of a confirmed Korean name, spaced or glued by OCR.
+
+    A three-syllable name is distinctive enough to find anywhere, even inside
+    a glued run ("당사대표이사백성진은소멸회사"). Two- and four-syllable names
+    need a word start and a particle, title or non-Hangul after them.
+    """
+    if not re.fullmatch(r"[가-힣]{2,4}", surface):
+        return []
+    body = r"[ \t]?".join(surface)
+    if len(surface) != 3:
+        body = rf"(?<![가-힣]){body}(?=$|[^가-힣]|{_KO_NAME_FOLLOWERS})"
+    return [(m.start(), m.end()) for m in re.finditer(body, text)]
+
+
 def propagate(text: str, spans: list[TextSpan], *, validated_people: set[str] | None = None) -> list[TextSpan]:
     from redactor.detection.korean import is_korean_entity_candidate
     from redactor.detection.precision import looks_distinctive, person_name_in_context
@@ -296,12 +335,11 @@ def propagate(text: str, spans: list[TextSpan], *, validated_people: set[str] | 
                         out.append(TextSpan(start=m.start(), end=m.end(), text=stem, category=category,
                                             confidence=0.7, sources=[Source.PROPAGATION]))
         # A Korean name OCR'd with spaces between syllables ("백 창현", "성 상 현")
-        # is the same person.
-        if category is Category.PERSON and re.fullmatch(r"[가-힣]{3,4}", surface):
-            spaced = r"(?<![가-힣])" + r"[ \t]?".join(surface) + r"(?![가-힣])"
-            for m in re.finditer(spaced, text):
-                if " " in m.group(0) and not _covered(spans, m.start(), m.end()) and not _covered(out, m.start(), m.end()):
-                    out.append(TextSpan(start=m.start(), end=m.end(), text=m.group(0), category=category,
+        # or glued to the words around it ("이사백성진은", "최천및") is the same person.
+        if category is Category.PERSON:
+            for start, end in _korean_name_copies(text, surface):
+                if not _covered(spans, start, end) and not _covered(out, start, end):
+                    out.append(TextSpan(start=start, end=end, text=text[start:end], category=category,
                                         confidence=0.7, sources=[Source.PROPAGATION]))
         # Surname-only propagation: "Vance" after "Theodore Vance" is confirmed.
         if category is Category.PERSON:
@@ -789,8 +827,12 @@ class HybridDetector:
         shrunk = [_ner_org_before_field_label(folded, s) for s in shrunk]
         merged = merge_spans(shrunk)
         merged = suppress_d9_defined_labels(merged, labels, text=folded)
+        # Trim "감사 백창현" to the name before propagation, so the bare name
+        # is the seed that spreads.
+        merged = _trim_leading_korean_role(folded, merged)
         merged.extend(listed_beside_person(folded, merged))
         merged.extend(propagate(folded, merged, validated_people=validated_people))
+        merged.extend(spread_spaced_addresses(folded, merged))
         merged = suppress_d9_defined_labels(merged, labels, text=folded)
         merged = merge_spans(split_people_at_breaks(folded, merged))
         merged = retype_named_people(merged)

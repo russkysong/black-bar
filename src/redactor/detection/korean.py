@@ -216,6 +216,13 @@ def _trim_titled_person_candidate(
                 or w in _KOREAN_MODIFIER_WORDS or stem in _KOREAN_MODIFIER_WORDS
                 or stem in _KOREAN_ROLE_ALIASES or stem in _KOREAN_DOCUMENT_NOUNS):
             return None
+    # OCR splits the surname off: "백 창현 위원장". A lone surname syllable
+    # right before a two-syllable name belongs to it (checked after the
+    # plausibility tests above, which expect whole words).
+    if new_end - new_start == 2:
+        lone = re.search(r"(?<![가-힣])([가-힣])[ \t]$", text[max(0, new_start - 3):new_start])
+        if lone and lone.group(1) in _KOREAN_SURNAMES:
+            new_start -= 2
     return new_start, new_end
 
 
@@ -920,10 +927,11 @@ _GLUED_SIGNATURE_RE = re.compile(
     r"대\s?표\s?이\s?사[ \t]*([" + "".join(sorted(_KOREAN_SURNAMES)) + r"][ \t]?[가-힣][ \t]?[가-힣])"
     r"(?=[ \t]*(?:\n|$|\d))"
 )
-# A role, then names joined by a middle dot: "독립이사 성상현·최천 및 감사 백창현".
+# A role, then names joined by a middle dot: "독립이사 성상현·최천 및 감사 백창현",
+# also in brackets: "위원 ( 성상현 ㆍ 최천 )".
 _ROLE_NAME_LIST_RE = re.compile(
-    r"(?:독립\s?이사|사외\s?이사|사내\s?이사|이사|감사|위원)[ \t]+"
-    r"([가-힣]{2,4}(?:[ \t]?[·ㆍ][ \t]?[가-힣]{2,4})+)(?![가-힣])"
+    r"(?:독립\s?이사|사외\s?이사|사내\s?이사|이사|감사|위원)(?:[ \t]+|[ \t]*\([ \t]*)"
+    r"([가-힣]{2,4}(?:[ \t]?[·ㆍᆞ][ \t]?[가-힣]{2,4})+)(?![가-힣])"
 )
 # A name cell followed by its role cell: "성상현⏎위원(독립이사)".
 _NAME_THEN_ROLE_CELL_RE = re.compile(

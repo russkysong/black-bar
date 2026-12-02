@@ -1,5 +1,6 @@
 """Bugs found running real filings as text PDFs and scans (made-up values)."""
 
+import re
 import subprocess
 from functools import lru_cache
 from types import SimpleNamespace
@@ -369,3 +370,46 @@ def test_two_syllable_structural_name_spreads():
 )
 def test_member_title_needs_a_full_name(text):
     assert not any(c is Category.PERSON for _, c in _found(text)), _found(text)
+
+
+def test_ocr_split_surname_joins_a_titled_name():
+    assert ("박 서준", Category.PERSON) in _found("주요 경력 박 서준 위원장 (감사) 회계 재무")
+    assert ("창현", Category.PERSON) in _found("그 창현 위원장")  # "그" is not a surname
+
+
+def _uncovered(text, name):
+    spans = [s for s in _engine().detect(text) if s.category is Category.PERSON]
+    return [m.group(0) for m in re.finditer(r"[ \t]?".join(name), text)
+            if not any(s.start <= m.start() and s.end >= m.end() for s in spans)]
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        # OCR glues the name to the words around it.
+        ("대표이사 : 정하늘\n당사 대표이사정하늘은소멸회사의 대표이사를 겸직\n"
+         "특별위원회는정하늘 이사의 이해관계를 밝히고\n본합병은정하늘대표이사의 겸직", "정하늘"),
+        # A role-labelled seed ("감사 박서준을") spreads as the bare name.
+        ("독립이사 김민수·이준 및 감사 박서준을 위원으로\n회계재무 ( 박서준 ), 경영\n"
+         "위원장 박서준은당사의 감사로서", "박서준"),
+        # A two-syllable name in a bracketed list, then spaced and glued copies.
+        ("독립이사인 위원 ( 김민수 ㆍ 이준 ) 은 결격사유가 없음\n자문위원 이 준 위원 ( 독립 이사)\n"
+         "독립이사김민수 - 이준및 감사", "이준"),
+    ],
+)
+def test_ocr_glued_and_spaced_copies_of_a_found_name_are_covered(text, name):
+    assert _uncovered(text, name) == []
+
+
+def test_two_syllable_name_does_not_spread_into_longer_words():
+    text = "독립이사 김민수·이준 및 감사\n이준비 서류와 정이준수 사항"
+    spans = [s for s in _engine().detect(text) if s.category is Category.PERSON]
+    assert not any(s.text.startswith("이준") and s.start > text.index("\n") for s in spans), spans
+
+
+def test_ocr_spaced_copy_of_a_found_address_is_covered():
+    text = ("본점 소재지: 부산광역시 해운대구 센텀누리로 12 번길 7 (전 화 )051-000-0000\n"
+            "상호 한빛상사 주식회사 소재지 부 산광역시 해운대구 센텀누리 로 12 번길 7 대표 이사")
+    addresses = [s for s in _engine().detect(text) if s.category is Category.ADDRESS]
+    second = text.index("부 산광역시")
+    assert any(s.start <= second and s.end >= text.index("7 대표") + 1 for s in addresses), addresses

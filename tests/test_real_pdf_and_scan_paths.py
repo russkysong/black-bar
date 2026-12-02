@@ -318,3 +318,54 @@ def test_cover_page_spaced_name_on_a_later_line(text):
 @pytest.mark.parametrize("word", ["에서", "개요", "당기"])
 def test_common_words_are_never_people_or_companies(word):
     assert not any(t == word for t, c in _found(f"목차\n{word}\n주식회사 한빛") if c in (Category.PERSON, Category.ORG))
+
+
+@pytest.mark.parametrize(
+    ("text", "target"),
+    [
+        ("감사를 실시한 업무수행이사는 홍길동입니다.", "홍길동"),
+        ("실시한 업무수행이사는홍길동입 니다.\n서 울", "홍길동"),
+        ("대 성 회 계 법 인\n대표이사최 경수\n2026 년 3 월 17 일", "최 경수"),
+    ],
+)
+def test_audit_report_signatories(text, target):
+    assert (target, Category.PERSON) in _found(text)
+
+
+@pytest.mark.parametrize("text", ["변경 (주)\n86,012,953", "매출 (주)\n3", "대표이사 선임은 주주총회", "대표이사회의 결의\n"])
+def test_table_headers_and_prose_stay_unflagged(text):
+    assert not any(c in (Category.PERSON, Category.ORG) for _, c in _found(text)), _found(text)
+
+
+def test_bare_company_name_spreads_to_an_ocr_glued_copy():
+    text = "(6) 시공사인한빛건설주 식회사 가책임준공 기한 내에\n- 한빛건설 ( 주 ) -100% 자회사"
+    assert ("한빛건설", Category.ORG) in _found(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "targets"),
+    [
+        ("의결하고, 독립이사 김민수·이준 및 감사 박서준을 위원으로", ["김민수", "이준", "박서준"]),
+        ("위원장 유고 시에는 김민수 위원이 그 직무를", ["김민수"]),
+        ("현. 대현회계법인 부대표\n\n  \n김민수\n\n  \n위원(독립이사)", ["김민수"]),
+        ("독립이사 김민수·이준\n회계 - 재무 ( 김 민수), 경영 ( 김 민 수 )", ["김 민수", "김 민 수"]),
+    ],
+)
+def test_committee_members_and_spaced_repeats(text, targets):
+    people = [t for t, c in _found(text) if c is Category.PERSON]
+    for name in targets:
+        assert name in people, (name, people)
+    assert not any(p.startswith(("감사 ", "시에")) for p in people)
+
+
+def test_two_syllable_structural_name_spreads():
+    text = "독립이사 김민수·이준 및 감사 박서준을 위원으로\n안보·행정(이준) 분야의 전문가\n위원(김민수·이준)은"
+    assert [t for t, c in _found(text) if c is Category.PERSON].count("이준") == 3
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["본 합병과 이해관계가 없는 위원으로 구성된", "유고 시 위원회가 정한 위원이 직무를", "특 별 위원회 위 원 은"],
+)
+def test_member_title_needs_a_full_name(text):
+    assert not any(c is Category.PERSON for _, c in _found(text)), _found(text)

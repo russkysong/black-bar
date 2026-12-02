@@ -131,6 +131,25 @@ def _trim_cell_label_lines(text: str, spans: list[TextSpan]) -> list[TextSpan]:
     return out
 
 
+_KOREAN_ROLE_PREFIXES = ("대표이사", "사내이사", "사외이사", "독립이사", "이사", "감사", "위원장", "위원")
+
+
+def _trim_leading_korean_role(text: str, spans: list[TextSpan]) -> list[TextSpan]:
+    """"감사 백창현" -> "백창현": the role word in front is a label, not the name,
+    and the bare name is what spreads to the document's other mentions."""
+    from redactor.detection.korean import _korean_full_name_shape
+
+    out: list[TextSpan] = []
+    for s in spans:
+        words = s.text.split()
+        if (s.category is Category.PERSON and len(words) == 2 and words[0] in _KOREAN_ROLE_PREFIXES
+                and _korean_full_name_shape(words[1])):
+            start = s.start + text[s.start:s.end].index(words[1])
+            s = s.model_copy(update={"start": start, "end": start + len(words[1]), "text": words[1]})
+        out.append(s)
+    return out
+
+
 def _reads_as_person(surface: str) -> bool:
     """"Minho Park" left after trimming "⏎Private": a name, not a company."""
     from redactor.detection.patterns import (
@@ -237,7 +256,14 @@ def propagate(text: str, spans: list[TextSpan], *, validated_people: set[str] | 
         # gate would otherwise leave behind. Free-text seeds keep the higher bar.
         korean_name = (s.category is Category.PERSON and re.fullmatch(r"[가-힣]{3}", s.text)
                        and (validated or is_korean_entity_candidate(s.text, Category.PERSON)))
-        if len(s.text) < (3 if trusted or korean_name else 4):
+        # A two-syllable name a structural rule found ("독립이사 성상현·최천")
+        # is named again elsewhere ("안보·행정(최천)").
+        from redactor.detection.korean import _KOREAN_SURNAMES, _KOREAN_PERSON_COMMON_WORDS
+
+        short_name = (s.category is Category.PERSON and Source.STRUCTURE in s.sources
+                      and re.fullmatch(r"[가-힣]{2}", s.text) and s.text[0] in _KOREAN_SURNAMES
+                      and s.text not in _KOREAN_PERSON_COMMON_WORDS)
+        if len(s.text) < (2 if short_name else 3 if trusted or korean_name else 4):
             continue
         # A dictionary phrase is not a party just because NER said so twice.
         # "Northwind Institute" still propagates: the coined token is distinctive,
@@ -259,6 +285,24 @@ def propagate(text: str, spans: list[TextSpan], *, validated_people: set[str] | 
                         sources=[Source.PROPAGATION],
                     )
                 )
+        # The bare name of a company found with its legal form ("휴림건설 ( 주 )")
+        # names it elsewhere too, even glued by OCR into "…인휴림건설주 식회사".
+        if category is Category.ORG:
+            stem = re.sub(r"\s*(?:\(\s*주\s*\)|㈜|주식\s*회사|유한\s*회사)\s*$", "", surface)
+            stem = re.sub(r"^\s*(?:\(\s*주\s*\)|㈜|주식\s*회사|유한\s*회사)\s*", "", stem).strip()
+            if stem != surface.strip() and re.fullmatch(r"[가-힣]{4,}", stem):
+                for m in re.finditer(re.escape(stem), text):
+                    if not _covered(spans, m.start(), m.end()) and not _covered(out, m.start(), m.end()):
+                        out.append(TextSpan(start=m.start(), end=m.end(), text=stem, category=category,
+                                            confidence=0.7, sources=[Source.PROPAGATION]))
+        # A Korean name OCR'd with spaces between syllables ("백 창현", "성 상 현")
+        # is the same person.
+        if category is Category.PERSON and re.fullmatch(r"[가-힣]{3,4}", surface):
+            spaced = r"(?<![가-힣])" + r"[ \t]?".join(surface) + r"(?![가-힣])"
+            for m in re.finditer(spaced, text):
+                if " " in m.group(0) and not _covered(spans, m.start(), m.end()) and not _covered(out, m.start(), m.end()):
+                    out.append(TextSpan(start=m.start(), end=m.end(), text=m.group(0), category=category,
+                                        confidence=0.7, sources=[Source.PROPAGATION]))
         # Surname-only propagation: "Vance" after "Theodore Vance" is confirmed.
         if category is Category.PERSON:
             tokens = surface.split()
@@ -703,7 +747,8 @@ class HybridDetector:
                     )
                 from redactor.detection.korean import person_span_cuts_hangul_token
 
-                if person_span_cuts_hangul_token(folded, s.start, s.end, s.text):
+                if (s.subtype != "glued"
+                        and person_span_cuts_hangul_token(folded, s.start, s.end, s.text)):
                     continue
                 # A "person" ending in a corporate suffix is an org NER
                 # mislabeled ("Meridian Fastening Solutions LLC" -> PERSON) —
@@ -753,6 +798,7 @@ class HybridDetector:
         merged = drop_place_people(merged)
         merged = drop_role_noun_people(folded, merged)
         merged = _trim_cell_label_lines(folded, merged)
+        merged = _trim_leading_korean_role(folded, merged)
         # Any rule, OCR'd or not, that names a common word ("에서", "개요",
         # "당기") a person or company is wrong; watchlist and search terms stay.
         from redactor.detection.korean import _KOREAN_PERSON_COMMON_WORDS

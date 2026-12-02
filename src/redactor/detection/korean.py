@@ -65,6 +65,7 @@ _KOREAN_PERSON_COMMON_WORDS = frozenset(
         "경우", "일반주주", "지배주주", "소수주주", "대주주", "기존주주", "주주들",
         "보고서", "에서", "의사", "채권", "위원장", "위원회의",
         "개요", "당기", "전기", "전전기", "당기말", "전기말",
+        "변경", "매출", "변경전", "변경후", "매출액", "이해관계", "이해관계인", "정한",
     }
 )
 _KOREAN_NAME_TOKEN = r"[가-힣]{2,6}"
@@ -178,6 +179,10 @@ def _trim_titled_person_candidate(
         return None
     chosen = tokens[-2:]
     if len(chosen) == 2 and _person_noise_token(chosen[0].group(0)):
+        chosen = chosen[-1:]
+    # "유고 시에는 성상현 위원이": a full name right before the title is the
+    # holder; the clause before it is not part of the name.
+    if len(chosen) == 2 and _korean_full_name_shape(chosen[-1].group(0)):
         chosen = chosen[-1:]
     new_start = start + chosen[0].start()
     new_end = start + chosen[-1].end()
@@ -568,7 +573,10 @@ _LEGAL_ORG_SUFFIX_RE = re.compile(
 _LEGAL_ORG_ABBREV_RE = re.compile(
     r"(?<![가-힣A-Za-z0-9])"
     # OCR often puts a space before the mark: "평택엘지로서희제일차 (주)".
-    r"(([가-힣]{2,30})[ \t]?(?:\([ \t]?주[ \t]?\)|㈜|\(유\)|\(사\)))"
+    # A space before the mark comes from OCR; then the name must have three or
+    # more syllables, so table headers like "변경 (주)" (shares after change)
+    # are not companies.
+    r"(([가-힣]{2,30})(?:\([ \t]?주[ \t]?\)|(?<=[가-힣]{3})[ \t]\([ \t]?주[ \t]?\)|㈜|\(유\)|\(사\)))"
 )
 # The mark also sits in front: "㈜한국씨티은행". Folding turns ㈜ into "(주)".
 _LEGAL_ORG_MARK_PREFIX_RE = re.compile(
@@ -759,7 +767,7 @@ _KOREAN_TITLE_WORDS = frozenset(
 _TITLED_PERSON_RE = re.compile(
     rf"(?<![가-힣])({_KOREAN_NAME})[ \t]*"
     # "대표자" is the representative field label, not the title "대표".
-    rf"(?=교수님|교수|여사|사모님|변호사|위원장|회장|대표(?!자)|이사장|판사|목사|박사|씨)"
+    rf"(?=교수님|교수|여사|사모님|변호사|위원장|위원(?!회)|회장|대표(?!자)|이사장|판사|목사|박사|씨)"
 )
 _RELATION_PERSON_RE = re.compile(
     rf"(?:아내|남편|딸|아들|배우자|부친|모친|자녀)\s+"
@@ -900,6 +908,27 @@ _INLINE_ROLE_PERSON_RE = re.compile(
 _EUL_PARTY_PERSON_RE = re.compile(
     r"(?m)^[^\n]*(?<![가-힣])갑[ \t:：][^\n]*?(?<![가-힣])을[ \t]*[:：]?[ \t]+([가-힣]{2,4})"
     r"(?=[ \t]*(?:\(|사이|간에|간의))"
+)
+# Audit reports name the engagement partner in a fixed sentence:
+# "…감사를 실시한 업무수행이사는 박동진입니다."
+_ENGAGEMENT_PARTNER_RE = re.compile(
+    r"업무\s*수행\s*이사(?:는|은)?\s*([가-힣](?:\s?[가-힣]){1,3}?)\s*(?:입\s*니\s*다|이다|이며|임\b)"
+)
+# OCR glues the signature label to the name and splits the name:
+# "대표이사최 경수⏎2026 년". The line ends (or a date follows) right after.
+_GLUED_SIGNATURE_RE = re.compile(
+    r"대\s?표\s?이\s?사[ \t]*([" + "".join(sorted(_KOREAN_SURNAMES)) + r"][ \t]?[가-힣][ \t]?[가-힣])"
+    r"(?=[ \t]*(?:\n|$|\d))"
+)
+# A role, then names joined by a middle dot: "독립이사 성상현·최천 및 감사 백창현".
+_ROLE_NAME_LIST_RE = re.compile(
+    r"(?:독립\s?이사|사외\s?이사|사내\s?이사|이사|감사|위원)[ \t]+"
+    r"([가-힣]{2,4}(?:[ \t]?[·ㆍ][ \t]?[가-힣]{2,4})+)(?![가-힣])"
+)
+# A name cell followed by its role cell: "성상현⏎위원(독립이사)".
+_NAME_THEN_ROLE_CELL_RE = re.compile(
+    r"(?m)^[ \t]*([가-힣]{3,4})[ \t]*\n(?:[ \t]*\n)*[ \t]*"
+    r"(?=(?:위원장|위원|대표이사|사내이사|사외이사|독립이사|감사)(?:\(|[ \t]*$))"
 )
 _PASSPORT_RE = re.compile(
     r"(?:여권번호|여권)\s*[:：]?\s*"
@@ -1608,6 +1637,13 @@ class KoreanDetector:
                 )
 
         for match in _TITLED_PERSON_RE.finditer(text):
+            # "위원" (member) is ordinary prose ("이해관계가 없는 위원", "위원회가
+            # 정한 위원"); before it only a three-syllable full name counts.
+            if re.match(r"[ \t]*위원(?!장)", text[match.end(1):]):
+                last = _trim_trailing_particles(match.group(1).split()[-1]) if match.group(1).split() else ""
+                if not (len(last) == 3 and _korean_full_name_shape(last)
+                        and last not in _KOREAN_PERSON_COMMON_WORDS):
+                    continue
             trimmed = _trim_titled_person_candidate(text, *match.span(1))
             if trimmed is None:
                 # The firm named before the title is still redacted, as an org.
@@ -1742,6 +1778,29 @@ class KoreanDetector:
             if name not in _KOREAN_PERSON_COMMON_WORDS and not _PERSON_LABEL_WORD_RE.fullmatch(name) \
                     and name not in ("성명", "명칭", "구분", "회사명"):
                 spans.append(_span(text, match, 1, Category.ORG, 0.9, Source.STRUCTURE))
+        for match in _ROLE_NAME_LIST_RE.finditer(text):
+            base = match.start(1)
+            for part in re.finditer(r"[가-힣]{2,4}", match.group(1)):
+                name = part.group(0)
+                if (name[0] in _KOREAN_SURNAMES and name not in _KOREAN_PERSON_COMMON_WORDS
+                        and name not in _KOREAN_ROLE_ALIASES):
+                    spans.append(TextSpan(start=base + part.start(), end=base + part.end(), text=name,
+                                          category=Category.PERSON, confidence=0.9, sources=[Source.STRUCTURE]))
+        for match in _NAME_THEN_ROLE_CELL_RE.finditer(text):
+            name = match.group(1)
+            if (name[0] in _KOREAN_SURNAMES and name not in _KOREAN_PERSON_COMMON_WORDS
+                    and not _PERSON_LABEL_WORD_RE.fullmatch(name)
+                    and _is_plausible_korean_person_surface(name)):
+                spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE))
+        for pattern in (_ENGAGEMENT_PARTNER_RE, _GLUED_SIGNATURE_RE):
+            for match in pattern.finditer(text):
+                name = re.sub(r"\s", "", match.group(1))
+                if (name[0] in _KOREAN_SURNAMES and name not in _KOREAN_PERSON_COMMON_WORDS
+                        and _trim_trailing_particles(name) not in _ROLE_PROSE_NOUNS):
+                    # "glued": OCR fused the name to its label or copula, so the
+                    # engine's mid-word check must not drop it.
+                    spans.append(_span(text, match, 1, Category.PERSON, 0.9, Source.STRUCTURE)
+                                 .model_copy(update={"subtype": "glued"}))
         for match in _EUL_PARTY_PERSON_RE.finditer(text):
             name = match.group(1)
             if (name[0] in _KOREAN_SURNAMES and name not in _KOREAN_PERSON_COMMON_WORDS

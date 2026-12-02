@@ -84,3 +84,10 @@ secrets.json
 /CONSTITUTION.md
 /CONTEXT.md
 /RESEARCH_*.md
+
+# Personal agent files (never in the public repo)
+**/AGENTS.md
+CLAUDE.md
+**/CLAUDE.md
+CLAUDE.local.md
+.claude/

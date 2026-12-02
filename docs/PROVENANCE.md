@@ -1,6 +1,6 @@
 # Project skeleton and provenance
 
-Blackbar’s product engine is **original** (Apache-2.0, copyright russkysong). It calls open-source libraries as dependencies and adapts a small, attributed slice of Microsoft Presidio checksum logic. It is **not** a fork or accidental copy of another redactor.
+Blackbar’s product engine is **original** (MIT, copyright russkysong). It calls open-source libraries as dependencies and adapts a small, attributed slice of Microsoft Presidio checksum logic. It is **not** a fork or accidental copy of another redactor.
 
 Legal source of truth for third-party attribution: [`NOTICE`](../NOTICE) and [`LICENSE`](../LICENSE).
 
@@ -76,7 +76,7 @@ Default path: **deterministic detection + human review + extraction-safe export*
 ### 1. Original product code (self-made)
 
 - Almost all of `src/redactor/**` and `frontend/src/**`
-- Copyright: **2026 russkysong**, Apache-2.0 ([`NOTICE`](../NOTICE))
+- Copyright: **2026 russkysong**, MIT ([`NOTICE`](../NOTICE))
 
 ### 2. Adapted snippet (not a full-engine copy)
 

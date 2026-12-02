@@ -133,5 +133,6 @@ lives in `frontend/`. The regression corpus tracks detection and export behavior
 
 ## License
 
-[Apache License 2.0](LICENSE). The checksum and identifier validation code
+[MIT](LICENSE). The bundled Space Grotesk font is under the SIL Open Font License
+([`site/assets/OFL.txt`](site/assets/OFL.txt)). The checksum and identifier validation code
 draws on Microsoft Presidio (MIT). See [NOTICE](NOTICE) for attributions.

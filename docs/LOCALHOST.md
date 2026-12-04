@@ -50,6 +50,10 @@ Optional:
 # Then: REDACTOR_OCR_BACKEND=paddle REDACTOR_OCR_LANG=eng
 ```
 
+Black-Bar keeps model libraries offline. The first time you use GLiNER or
+PaddleOCR, start once with `REDACTOR_ALLOW_MODEL_DOWNLOADS=1` so their models
+can download, then start normally again.
+
 On Windows, run those three `pip` / `spacy` lines with `.\.venv\Scripts\python.exe -m` instead of `.venv/bin/`.
 
 Tesseract and LibreOffice, when you need OCR or legacy Office import:

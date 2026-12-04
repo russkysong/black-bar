@@ -78,6 +78,7 @@ Response and document state include `detection.level` and `detection.mode` (engi
 | `REDACTOR_GLINER_SCORE_THRESHOLD` | `0.60` | Higher = fewer weak NER hits |
 | `REDACTOR_PRESIDIO_ENABLED` | `false` | Presidio stays off unless you opt in (measured precision cost) |
 | `REDACTOR_SPACY_MODEL` | `en_core_web_md` | Standard NER model |
+| `REDACTOR_ALLOW_MODEL_DOWNLOADS` | off | Black-Bar forces Hugging Face and PaddleOCR libraries offline (`HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK`), so GLiNER and PaddleOCR load only cached files and make no network calls. Set to `1` only for a one-time model download, then unset it. |
 
 Missing optional packages are a no-op for Thorough; the env chip reports what is installed.
 

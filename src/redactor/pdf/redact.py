@@ -21,6 +21,7 @@ from pathlib import Path
 import fitz
 
 from redactor.models import RedactionBox
+from redactor.pdf.image_meta import strip_document_image_metadata
 
 
 def _annot_rect(page: fitz.Page, box: RedactionBox) -> fitz.Rect:
@@ -288,6 +289,7 @@ def _scrub_metadata(doc: fitz.Document) -> None:
             page.delete_link(link)
         for annot in list(page.annots() or []):
             page.delete_annot(annot)
+    strip_document_image_metadata(doc)
 
 
 def _nonpage_carrier_leaks(doc: fitz.Document) -> list[str]:

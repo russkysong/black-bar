@@ -11,38 +11,39 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
-    "pymupdf>=1.24,<2",
-    "fastapi>=0.110",
-    "uvicorn[standard]>=0.29",
-    "python-multipart>=0.0.9",
-    "pydantic>=2.7",
-    "pydantic-settings>=2.2",
-    "httpx>=0.27",
-    "spacy>=3.7",
-    "pdfminer.six>=20231228",
-    "faker>=25,<38",
-    "python-docx>=1.1",
-    "python-pptx>=1.0",
-    "openpyxl>=3.1",
-    "lxml>=5.0",
-    "markdown>=3.5",
+    "pymupdf==1.28.2",
+    "fastapi==0.165.1",
+    "uvicorn[standard]==0.55.0",
+    "python-multipart==0.0.34",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "httpx==0.29.0",
+    "spacy==3.8.18",
+    "pdfminer.six==20260107",
+    "faker==37.12.0",
+    "python-docx==1.2.0",
+    "python-pptx==1.0.2",
+    "openpyxl==3.1.5",
+    "lxml==6.2.1",
+    "markdown==3.11.4",
+    "pillow==13.0.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
-    "psutil>=5.9",
+    "pytest==9.2.0",
+    "psutil==7.2.2",
 ]
 proof = [
-    "dxpdf>=0.6",
+    "dxpdf==0.8.1",
 ]
 # Binary Hangul .hwp -> .hwpx without LibreOffice (MIT OR Apache-2.0).
 hwp = [
-    "hwpforge>=0.20,<1",
+    "hwpforge==0.20.4",
 ]
 ocr-paddle = [
-    "paddleocr>=3.0,<4",
-    "onnxruntime>=1.16",
+    "paddleocr==3.8.0",
+    "onnxruntime==1.32.0",
 ]
 
 [project.scripts]

@@ -52,11 +52,19 @@ _DOC_ID_RE = re.compile(r"^[a-f0-9]{12}$")
 
 
 def _image_to_pdf_bytes(content: bytes, ext: str) -> bytes:
-    """Wrap a raster image in a single-page PDF (no re-encoding of the raster),
-    so the page reads as image-only -> scanned -> OCR'd + pixel-redacted."""
+    """Wrap a raster image in a single-page PDF.
+
+    Orientation is applied and EXIF, XMP and other image metadata are
+    stripped before wrapping, so they cannot survive into the session PDF
+    or a later export. The page stays image-only (scanned, OCR'd, and
+    pixel-redacted).
+    """
     import fitz
 
-    img = fitz.open(stream=content, filetype=ext)
+    from redactor.pdf.image_meta import strip_raster_bytes
+
+    clean, clean_ext = strip_raster_bytes(content, ext)
+    img = fitz.open(stream=clean, filetype=clean_ext)
     try:
         return img.convert_to_pdf()
     finally:

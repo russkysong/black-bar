@@ -41,3 +41,40 @@ def test_explicit_opt_in_allows_downloads():
     result = _probe({"REDACTOR_ALLOW_MODEL_DOWNLOADS": "1"})
     assert result["env"]["HF_HUB_OFFLINE"] is None
     assert result["hub_offline"] is False
+
+
+GLINER_PROBE = r"""
+import json, sys
+events = []
+def hook(event, args):
+    if event == "socket.getaddrinfo":
+        events.append([event, str(args[0])])
+    elif event == "socket.connect":
+        events.append([event, str(args[1])])
+sys.addaudithook(hook)
+import redactor
+from redactor.detection.gliner import GlinerDetector
+try:
+    spans = GlinerDetector("urchade/gliner_small-v2.1").detect(
+        "This Agreement is between John Smith of Acme Corporation and Kim Min-jun."
+    )
+except (ImportError, OSError) as exc:
+    print(json.dumps({"skip": f"{type(exc).__name__}: {exc}"[:200]}))
+else:
+    print(json.dumps({"spans": len(spans), "events": events}))
+"""
+
+
+def test_gliner_detection_makes_no_network_calls():
+    """Load the cached GLiNER model and detect, recording every DNS lookup and socket connect."""
+    env = {k: v for k, v in os.environ.items() if k not in KEYS and k != "REDACTOR_ALLOW_MODEL_DOWNLOADS"}
+    out = subprocess.run([sys.executable, "-c", GLINER_PROBE], env=env, capture_output=True, text=True, timeout=300)
+    lines = [ln for ln in out.stdout.strip().splitlines() if ln.startswith("{")]
+    assert lines, out.stderr[-2000:]
+    result = json.loads(lines[-1])
+    if "skip" in result:
+        import pytest
+
+        pytest.skip(f"GLiNER model not available locally: {result['skip']}")
+    assert result["spans"] > 0
+    assert result["events"] == []
